@@ -7,7 +7,9 @@ import io.r2dbc.spi.RowMetadata
 import io.r2dbc.spi.Statement
 import io.r2dbc.spi.TransactionDefinition
 import io.r2dbc.spi.ValidationDepth
+import io.r2dbc.spi.Wrapped
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.reactive.awaitFirstOrNull
@@ -37,8 +39,11 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.R2dbcTransactionDefinition
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.r2dbc.vendors.metadata.MetadataProvider
 import org.jetbrains.exposed.v1.r2dbc.vendors.metadata.OracleMetadata
+import org.jetbrains.exposed.v1.r2dbc.vendors.metadata.PostgreSQLMetadata
 import org.reactivestreams.Publisher
+import java.time.Duration
 import java.util.*
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Class representing a wrapped R2DBC database [Connection].
@@ -70,7 +75,17 @@ class R2dbcConnectionImpl(
     override suspend fun getAutoCommit(): Boolean = withConnection { isAutoCommit }
 
     override suspend fun setAutoCommit(value: Boolean) {
-        withConnection { setAutoCommit(value).awaitFirstOrNull() }
+        withConnection {
+            val wasAutoCommit = isAutoCommit
+            if (wasAutoCommit && !value && sessionStatementTimeoutChanged) {
+                // inside the transaction about to start, timeouts are transaction-local, so the session one is
+                // restored now: restoring it inside the transaction would be undone if that rolled back
+                restoreSessionStatementTimeout(this)
+            }
+            setAutoCommit(value).awaitFirstOrNull()
+            // on PostgreSQL this ends or starts a transaction, and with it any transaction-local timeout
+            if (isAutoCommit != wasAutoCommit) endLocalStatementTimeout()
+        }
     }
 
     override suspend fun getReadOnly(): Boolean = withConnection {
@@ -101,10 +116,14 @@ class R2dbcConnectionImpl(
             commitTransaction().awaitFirstOrNull()
             // but attempting to revert or clean active tx state using beginTransaction() leads to another commit/abort
         }
+        // PostgreSQL drops a transaction-local timeout at commit
+        endLocalStatementTimeout()
     }
 
     override suspend fun rollback() {
         withConnection { rollbackTransaction().awaitFirstOrNull() }
+        // PostgreSQL reverts settings changed in a rolled back transaction
+        endLocalStatementTimeout()
     }
 
     override suspend fun isClosed(): Boolean = localConnectionLock.withLock { localConnection }?.run {
@@ -117,7 +136,246 @@ class R2dbcConnectionImpl(
                 localConnection = null
                 transactionDefinition = null
             }
-        }?.let { releaseConnection(it) }
+        }?.let {
+            // a transaction-local timeout ends with the transaction; only a session-level one has to be undone
+            val restored = !sessionStatementTimeoutChanged || tryRestoreSessionStatementTimeout(it)
+            appliedStatementTimeout = null
+            statementTimeoutKnown = true
+            priorLocalStatementTimeout = null
+            savepointStatementTimeouts.clear()
+            sessionStatementTimeoutChanged = false
+            priorSessionStatementTimeout = null
+            if (restored) releaseConnection(it) else discardConnection(it)
+        }
+    }
+
+    /** The timeout Exposed last set, so that it is only sent when it changes. */
+    private var appliedStatementTimeout: Duration? = null
+
+    /** `false` once a rollback may have undone [appliedStatementTimeout] (PostgreSQL settings are transactional). */
+    private var statementTimeoutKnown: Boolean = true
+
+    /** PostgreSQL, inside a transaction: the timeout before Exposed first changed it in this transaction. */
+    private var priorLocalStatementTimeout: PriorStatementTimeout? = null
+
+    /** `null` [value]: Exposed changed the timeout but never learnt what it was before, e.g. the reply was lost. */
+    private class PriorStatementTimeout(val value: String?)
+
+    /** Whether Exposed changed the timeout of the whole session, which must be undone before the connection is released. */
+    private var sessionStatementTimeoutChanged: Boolean = false
+
+    /** PostgreSQL only: the session's timeout before Exposed first changed it. */
+    private var priorSessionStatementTimeout: String? = null
+
+    /**
+     * PostgreSQL: [priorLocalStatementTimeout] as it was when each open savepoint was created, oldest first,
+     * so that rolling back to a savepoint also rolls back what Exposed recorded after it.
+     */
+    private val savepointStatementTimeouts = ArrayList<Pair<String, PriorStatementTimeout?>>()
+
+    private fun endLocalStatementTimeout() {
+        statementTimeoutKnown = false
+        priorLocalStatementTimeout = null
+        savepointStatementTimeouts.clear()
+    }
+
+    /**
+     * Whether [applyStatementTimeout] is used instead of setting the timeout before every statement.
+     * Only on PostgreSQL, where a timeout left unset doesn't override one configured on the server.
+     */
+    internal val managesStatementTimeout: Boolean get() = metadataProvider is PostgreSQLMetadata
+
+    /**
+     * PostgreSQL only, see [managesStatementTimeout]: [timeout] is only sent when it changes. `null` leaves an
+     * untouched connection alone, or restores what Exposed changed.
+     *
+     * Inside a transaction the timeout is set transaction-locally, so commit, rollback and savepoint rollback all
+     * undo it, and nothing can leak through a pool. In autocommit mode (after `commit()`) it is set for the session
+     * and restored on [close].
+     */
+    internal suspend fun applyStatementTimeout(timeout: Int?) {
+        check(managesStatementTimeout) { "Statement timeouts are only managed on PostgreSQL" }
+        val duration = timeout?.let { Duration.ofSeconds(it.toLong()) }
+        withConnection {
+            if (!isAutoCommit) {
+                applyLocalPostgresStatementTimeout(duration)
+            } else {
+                applySessionStatementTimeout(duration)
+            }
+        }
+    }
+
+    private suspend fun Connection.applyLocalPostgresStatementTimeout(duration: Duration?) {
+        if (statementTimeoutKnown && duration == appliedStatementTimeout) return
+        // if interrupted, the next statement sends it again
+        statementTimeoutKnown = false
+        val prior = priorLocalStatementTimeout
+        when {
+            // never changed in this transaction, so it is still as it was
+            duration == null && prior == null -> return
+            // throws, so that the statement doesn't run under the timeout that was meant to be cleared
+            duration == null -> {
+                setPostgresStatementTimeout(
+                    checkNotNull(prior!!.value) { "Previous statement timeout is unknown" },
+                    local = true
+                )
+                // back to as it was, so the next change captures afresh, including any SET LOCAL made in between
+                priorLocalStatementTimeout = null
+            }
+            prior == null -> {
+                // recorded up front: the change can take effect even if its reply never arrives,
+                // and capturing again after that would save Exposed's own timeout as the one to restore
+                priorLocalStatementTimeout = PriorStatementTimeout(null)
+                // captures whatever applies now, even a SET LOCAL; restoring it is also transaction-local, so it can't leak
+                priorLocalStatementTimeout = PriorStatementTimeout(swapPostgresStatementTimeout(duration, local = true))
+            }
+            else -> setPostgresStatementTimeout(duration.toMillis().toString(), local = true)
+        }
+        appliedStatementTimeout = duration
+        statementTimeoutKnown = true
+    }
+
+    private suspend fun Connection.applySessionStatementTimeout(duration: Duration?) {
+        if (duration == null) {
+            // throws, so that the statement doesn't run under the timeout that was meant to be cleared
+            if (sessionStatementTimeoutChanged) restoreSessionStatementTimeout(this)
+            return
+        }
+        if (statementTimeoutKnown && duration == appliedStatementTimeout) return
+        val firstChange = !sessionStatementTimeoutChanged
+        // recorded up front: the change can take effect on the server even if its reply never arrives
+        sessionStatementTimeoutChanged = true
+        statementTimeoutKnown = false
+        // outside a transaction, so this is the session value, which no rollback can change
+        val prior = swapPostgresStatementTimeout(duration, local = false)
+        if (firstChange) priorSessionStatementTimeout = prior
+        appliedStatementTimeout = duration
+        statementTimeoutKnown = true
+    }
+
+    private suspend fun restoreSessionStatementTimeout(connection: Connection) {
+        withContext(NonCancellable) {
+            // unknown if the change was interrupted before its reply, so the connection can't be restored
+            val prior = checkNotNull(priorSessionStatementTimeout) { "Previous statement timeout is unknown" }
+            connection.setPostgresStatementTimeout(prior, local = false)
+            sessionStatementTimeoutChanged = false
+            priorSessionStatementTimeout = null
+            appliedStatementTimeout = null
+            statementTimeoutKnown = true
+        }
+    }
+
+    /** Returns `false` if the restore failed, in which case the connection may still carry Exposed's timeout. */
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun tryRestoreSessionStatementTimeout(connection: Connection): Boolean = try {
+        restoreSessionStatementTimeout(connection)
+        true
+    } catch (cause: Exception) {
+        exposedLogger.warn("Failed to reset statement timeout: ${cause.message}", cause)
+        false
+    }
+
+    /** Sets the timeout and returns the previous one in a single round trip. */
+    private suspend fun Connection.swapPostgresStatementTimeout(duration: Duration, local: Boolean): String =
+        // OFFSET 0 keeps the subquery from being flattened, so the old value is read before the new one is set
+        createStatement(
+            "SELECT prior, set_config('statement_timeout', $1, $local) " +
+                "FROM (SELECT current_setting('statement_timeout') AS prior OFFSET 0) s"
+        )
+            .bind(0, duration.toMillis().toString())
+            .execute()
+            .awaitSingle()
+            .map { row, _ -> row.get(0, String::class.java)!! }
+            .awaitSingle()
+
+    private suspend fun Connection.setPostgresStatementTimeout(value: String, local: Boolean) {
+        // bound, so a value read back from the server is never parsed as SQL
+        createStatement("SELECT set_config('statement_timeout', $1, $local)")
+            .bind(0, value)
+            .execute()
+            .awaitSingle()
+            .map { row, _ -> row.get(0, String::class.java) }
+            .awaitFirstOrNull()
+    }
+
+    /**
+     * Makes sure a connection whose statement timeout couldn't be restored isn't handed out again: each fallback
+     * is tried until the connection is closed, so the pool fails its release-time validation and evicts it.
+     *
+     * 1. Close the physical connection, reached through [Wrapped].
+     * 2. End the session on the server, which works through any wrapper.
+     * 3. `RESET statement_timeout`, which at least removes Exposed's timeout.
+     *
+     * If all of them fail, the connection is still released: keeping it would leak a pool slot on every failure.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun discardConnection(connection: Connection) {
+        withContext(NonCancellable) {
+            // each returns whether it could be attempted at all
+            val fallbacks = listOf<suspend () -> Boolean>(
+                {
+                    val physical = connection.innermostConnection()
+                    if (physical !== connection) physical.close().awaitFirstOrNull()
+                    physical !== connection
+                },
+                {
+                    connection.executeConsumingResults("SELECT pg_terminate_backend(pg_backend_pid())")
+                    true
+                }
+            )
+            for (fallback in fallbacks) {
+                val attempted = try {
+                    fallback()
+                } catch (cause: Exception) {
+                    // ending the session on the server also fails the statement doing it
+                    exposedLogger.debug("Failed to discard connection: ${cause.message}", cause)
+                    true
+                }
+                if (attempted && connection.awaitClosed()) return@withContext
+            }
+            val reset = try {
+                connection.executeConsumingResults("RESET statement_timeout")
+                true
+            } catch (cause: Exception) {
+                exposedLogger.debug("Failed to reset statement timeout: ${cause.message}", cause)
+                false
+            }
+            exposedLogger.error(
+                if (reset) {
+                    "Couldn't discard a connection whose statement timeout couldn't be restored; it was reset to " +
+                        "the role/database default instead, and goes back to its pool"
+                } else {
+                    "Couldn't discard a connection whose statement timeout couldn't be restored; it goes back to " +
+                        "its pool with a statement timeout set by Exposed"
+                }
+            )
+        }
+        releaseConnection(connection)
+    }
+
+    /** Unlike [executeSQL], reads every result to the end, so that an error a driver reports through one is thrown. */
+    private suspend fun Connection.executeConsumingResults(sql: String) {
+        createStatement(sql).execute().collect { result -> result.rowsUpdated.awaitFirstOrNull() }
+    }
+
+    /** The server may close the socket just after its reply, so this waits until the driver has seen it. */
+    private suspend fun Connection.awaitClosed(): Boolean {
+        repeat(MAX_CLOSE_CHECKS) {
+            if (!validate(ValidationDepth.LOCAL).awaitSingle()) return true
+            delay(CLOSE_CHECK_INTERVAL)
+        }
+        return false
+    }
+
+    /** Unwraps every layer, e.g. an instrumentation wrapper around a pooled connection around the physical one. */
+    private fun Connection.innermostConnection(): Connection {
+        var current = this
+        repeat(MAX_CONNECTION_WRAPPERS) {
+            val next = (current as? Wrapped<*>)?.unwrap() as? Connection
+            if (next == null || next === current) return current
+            current = next
+        }
+        return current
     }
 
     override suspend fun prepareStatement(
@@ -204,6 +462,7 @@ class R2dbcConnectionImpl(
 
     override suspend fun setSavepoint(name: String): ExposedSavepoint = withConnection {
         createSavepoint(name).awaitFirstOrNull()
+        savepointStatementTimeouts.add(name to priorLocalStatementTimeout)
         R2dbcSavepoint(name)
     }
 
@@ -211,11 +470,21 @@ class R2dbcConnectionImpl(
         withConnection {
             releaseSavepoint(savepoint.name).awaitFirstOrNull()
         }
+        // releasing a savepoint also releases the ones created after it
+        val index = savepointStatementTimeouts.indexOfLast { it.first == savepoint.name }
+        if (index >= 0) savepointStatementTimeouts.subList(index, savepointStatementTimeouts.size).clear()
     }
 
     override suspend fun rollback(savepoint: ExposedSavepoint) {
         withConnection {
             rollbackTransactionToSavepoint(savepoint.name).awaitFirstOrNull()
+        }
+        // PostgreSQL reverts settings changed after the savepoint, and destroys the savepoints created after it
+        statementTimeoutKnown = false
+        val index = savepointStatementTimeouts.indexOfLast { it.first == savepoint.name }
+        if (index >= 0) {
+            priorLocalStatementTimeout = savepointStatementTimeouts[index].second
+            savepointStatementTimeouts.subList(index + 1, savepointStatementTimeouts.size).clear()
         }
     }
 
@@ -273,6 +542,10 @@ class R2dbcConnectionImpl(
         }
     }
 }
+
+private const val MAX_CONNECTION_WRAPPERS = 16
+private const val MAX_CLOSE_CHECKS = 50
+private val CLOSE_CHECK_INTERVAL = 10.milliseconds
 
 @Suppress("MagicNumber")
 internal val isolationLevelMapping: Map<IsolationLevel, Int> by lazy {
