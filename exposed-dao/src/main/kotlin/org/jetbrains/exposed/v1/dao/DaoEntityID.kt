@@ -10,6 +10,6 @@ import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
  */
 class DaoEntityID<T : Any>(id: T?, table: IdTable<T>) : EntityID<T>(table, id) {
     override fun invokeOnNoValue() {
-        TransactionManager.current().entityCache.flushInserts(table)
+        TransactionManager.current().entityCache.flushInsertsThroughChain(table)
     }
 }

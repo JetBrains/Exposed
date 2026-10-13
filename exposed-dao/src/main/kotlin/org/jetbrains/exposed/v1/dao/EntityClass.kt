@@ -141,7 +141,10 @@ abstract class EntityClass<ID : Any, out T : Entity<ID>>(
             // But writing to it is still legitimate while it is initializing or its insert is scheduled
             val cache = warmCache()
             if (cache.isEntityInInitializationState(o) || o.isNewEntity(cache)) return
-            throw EntityNotFoundException(o.id, this)
+            if (!cache.isScheduledForInsert(o)) throw EntityNotFoundException(o.id, this)
+            // The insert belongs to an enclosing transaction. Send it now, so that this write is an update this
+            // transaction owns, and which a rollback of this transaction alone can drop.
+            o.id.value
         }
 
         val currentEntityInCache = testCache(o.id)
@@ -249,18 +252,21 @@ abstract class EntityClass<ID : Any, out T : Entity<ID>>(
     fun wrapRow(row: ResultRow): T {
         val entity = wrap(row[table.id], row)
 
-        if (entity._readValues == null) {
+        if (warmCache().stageFreshRow(entity, row)) return entity
+
+        val existing = entity._readValues
+        if (existing == null) {
             entity._readValues = row
             return entity
         }
 
         // This line should cause N + 1, while fetching happens only if `_readValues` is null,
         // but it should not be null here (at least while only one thread manipulates with this data)
-        val existingKeys = entity.readValues.fieldIndex.keys
+        val existingKeys = existing.fieldIndex.keys
         val fetchedKeys = row.fieldIndex.keys
 
         val columnToValue = (existingKeys + fetchedKeys).toSet().associateWith { column ->
-            if (row.hasValue(column)) row[column] else entity._readValues?.get(column)
+            if (row.hasValue(column)) row[column] else existing[column]
         }
         entity._readValues = ResultRow.createAndFillValues(unwrapColumnValues(columnToValue))
 
@@ -441,11 +447,12 @@ abstract class EntityClass<ID : Any, out T : Entity<ID>>(
             entityCache.finishEntityInitialization(prototype)
         }
         val readValues = prototype._readValues!!
-        val writeValues = prototype.writeValues
         table.columns.filter { col ->
-            col.defaultValueFun != null && col !in writeValues && readValues.hasValue(col)
+            col.defaultValueFun != null &&
+                entityCache.stagedValue(prototype, col as Column<Any?>) === NoStagedValue &&
+                readValues.hasValue(col)
         }.forEach { col ->
-            writeValues[col as Column<Any?>] = readValues[col]
+            prototype.stageWrite(col as Column<Any?>, readValues[col])
         }
         entityCache.scheduleInsert(this, prototype)
         return prototype

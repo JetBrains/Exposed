@@ -11,6 +11,7 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.update
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.properties.Delegates
 import kotlin.reflect.KProperty
 
@@ -65,8 +66,9 @@ open class EntityFieldWithTransform<Unwrapped, Wrapped>(
  * }
  * ```
  *
- * A write to such a property is held in [writeValues] until the entity is flushed — by [flush], by the next
- * statement in the transaction that touches the same table, or by the commit.
+ * A write to such a property is staged in the current transaction's [EntityCache] until the entity is flushed: by
+ * [flush], by the next statement in the transaction that touches the same table, or by the commit. Values a
+ * transaction has sent but not committed stay in its cache too, so a rollback leaves the entity as it was before.
  *
  * @param id The unique stored identity value for the mapped record.
  */
@@ -80,25 +82,94 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
         internal set
 
     /**
-     * The initial column-value mapping for this [Entity] instance before being flushed and inserted into the database.
+     * The column values assigned to this [Entity] instance in the current transaction that have not been sent to
+     * the database yet.
      *
-     * These values are transferred to [readValues] before being sent to the database during a flush operation.
-     * In case of a transaction failure, both [writeValues] and [readValues] are cleared before rollback
-     * to ensure that no stale data is carried over into a new transaction.
+     * The map is held by the current transaction's [EntityCache]: once the values are flushed they move out of it,
+     * and a rollback drops them. Outside a transaction the map is empty and detached.
      */
-    val writeValues = LinkedHashMap<Column<Any?>, Any?>()
+    val writeValues: LinkedHashMap<Column<Any?>, Any?>
+        get() = TransactionManager.currentOrNull()?.entityCache?.writableDirtyValues(this) ?: LinkedHashMap()
 
     @Suppress("VariableNaming")
     var _readValues: ResultRow? = null
 
-    /** The final column-value mapping for this [Entity] instance after being flushed and retrieved from the database. */
+    /**
+     * The final column-value mapping for this [Entity] instance after being flushed and retrieved from the database:
+     * its committed values, overlaid with the ones the current transaction has flushed but not committed yet.
+     */
     val readValues: ResultRow
+        get() {
+            val committed = committedValues
+            val flushed = if (stagedScopeCount.get() == 0) {
+                emptyMap()
+            } else {
+                TransactionManager.currentOrNull()?.entityCache?.flushedValues(this).orEmpty()
+            }
+            if (flushed.isEmpty()) return committed
+
+            val merged = LinkedHashMap<Expression<*>, Any?>()
+            committed.fieldIndex.keys.forEach { merged[it] = committed.getOrNull(it) }
+            merged.putAll(flushed)
+            return ResultRow.createAndFillValues(unwrapColumnValues(merged))
+        }
+
+    private val committedValues: ResultRow
         get() = _readValues ?: run {
             val table = klass.table
             _readValues = klass.searchQuery(table.id eq id).firstOrNull()
                 ?: table.selectAll().where { table.id eq id }.first()
             _readValues!!
         }
+
+    internal fun stageWrite(column: Column<Any?>, value: Any?) {
+        TransactionManager.current().entityCache.stageWrite(this, column, value)
+    }
+
+    internal fun updateByCommittedValues(values: Map<Column<Any?>, Any?>) {
+        // Nothing loaded yet: the next read fetches the committed row, which already holds these values.
+        val committed = _readValues ?: return
+        if (values.keys.all { it in committed.fieldIndex }) {
+            for ((column, value) in unwrapColumnValues(values)) {
+                committed[column] = value
+            }
+        } else {
+            val merged = LinkedHashMap<Expression<*>, Any?>()
+            committed.fieldIndex.keys.forEach { merged[it] = committed.getOrNull(it) }
+            merged.putAll(values)
+            _readValues = ResultRow.createAndFillValues(unwrapColumnValues(merged))
+        }
+        dropIncompleteReadValues()
+    }
+
+    private fun dropIncompleteReadValues() {
+        val committed = _readValues ?: return
+        if (klass.dependsOnColumns.any { it.table == klass.table && !committed.hasValue(it) }) {
+            _readValues = null
+        }
+    }
+
+    /** How many cache scopes hold staged values for this entity. A stale, too-high count only costs a lookup. */
+    internal val stagedScopeCount = AtomicInteger(0)
+
+    internal var stagedMemo: StagedMemo? = null
+
+    internal fun stagedValueOrNone(column: Column<Any?>): Any? {
+        val stagingScopes = stagedScopeCount.get()
+        if (stagingScopes == 0) return NoStagedValue
+
+        val current = TransactionManager.currentOrNull() ?: return NoStagedValue
+
+        val memo = stagedMemo
+        if (stagingScopes == 1 && memo != null && memo.owner === current) {
+            return memo.values.valueOrNone(column)
+        }
+
+        return current.entityCache.stagedValue(this, column)
+    }
+
+    internal fun hasUnissuedWrites(): Boolean =
+        TransactionManager.currentOrNull()?.entityCache?.dirtyValues(this)?.isNotEmpty() == true
 
     private val referenceCache by lazy { HashMap<Column<*>, Any?>() }
 
@@ -156,7 +227,7 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
      */
     internal fun isPersistedIn(transaction: Transaction, cache: EntityCache): Boolean {
         if (transaction.db != db || id._value == null) return false
-        return !isNewEntity(cache) && !cache.isEntityInInitializationState(this)
+        return !cache.isScheduledForInsert(this) && !cache.isEntityInInitializationState(this)
     }
 
     /**
@@ -175,13 +246,15 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
             isNewEntity && flush -> cache.flushInserts(klass.table)
             flush -> flush()
             isNewEntity -> throw EntityNotFoundException(this.id, this.klass)
-            else -> writeValues.clear()
+            else -> cache.discardDirty(this)
         }
 
         klass.removeFromCache(this)
         val reloaded = klass[id]
         cache.store(this)
-        _readValues = reloaded.readValues
+        if (!cache.stageFreshRow(this, reloaded.committedValues)) {
+            _readValues = reloaded.committedValues
+        }
         db = transaction.db
         lazyFieldCache.clear()
     }
@@ -351,34 +424,48 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
      * Depending on the state of this [Entity] instance, the value returned may be the initial property assignment,
      * this column's default value, or the value retrieved from the database.
      */
-    @Suppress("UNCHECKED_CAST", "USELESS_CAST")
-    fun <T> Column<T>.lookup(): T = when {
-        writeValues.containsKey(this as Column<out Any?>) -> writeValues[this as Column<out Any?>] as T
-        id._value == null && _readValues?.hasValue(this)?.not() ?: true -> {
-            when {
-                isDatabaseGenerated() -> flush().let { readValues[this]!! }
-                else -> defaultValueFun?.invoke() as T
-            }
-        }
-        columnType.nullable -> readValues[this]
-        else -> readValues[this]!!
-    }
+    @Suppress("UNCHECKED_CAST")
+    fun <T> Column<T>.lookup(): T {
+        val staged = stagedValueOrNone(this as Column<Any?>)
+        if (staged !== NoStagedValue) return staged as T
 
-    operator fun <T> Column<T>.setValue(o: Entity<ID>, desc: KProperty<*>, value: T) {
-        klass.invalidateEntityInCache(o)
-        val currentValue = _readValues?.getOrNull(this)
-        if (writeValues.containsKey(this as Column<out Any?>) || currentValue != value) {
-            val transaction = TransactionManager.current()
-            val entityCache = transaction.entityCache
-            if (referee != null) {
-                if (value is EntityID<*> && value.table == referee!!.table) value.value // flush
-
-                listOfNotNull<Any>(value, currentValue).forEach {
-                    entityCache.referrers[this]?.remove(it)
+        return when {
+            id._value == null && _readValues?.hasValue(this)?.not() ?: true -> {
+                when {
+                    isDatabaseGenerated() -> {
+                        flush()
+                        // The generated value comes back with the insert, staged as flushed until the commit.
+                        val generated = stagedValueOrNone(this)
+                        (if (generated !== NoStagedValue) generated else committedValues[this]!!) as T
+                    }
+                    else -> defaultValueFun?.invoke() as T
                 }
             }
+            columnType.nullable -> committedValues[this]
+            else -> committedValues[this]!!
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    operator fun <T> Column<T>.setValue(o: Entity<ID>, desc: KProperty<*>, value: T) {
+        klass.invalidateEntityInCache(o)
+        val transaction = TransactionManager.current()
+        val entityCache = transaction.entityCache
+        val column = this as Column<Any?>
+
+        val alreadyDirty = entityCache.isDirty(o, column)
+        val currentValue = if (alreadyDirty) {
+            null
+        } else {
+            val staged = entityCache.stagedValue(o, column)
+            if (staged === NoStagedValue) _readValues?.getOrNull(this) else staged
+        }
+
+        if (alreadyDirty || currentValue != value) {
+            if (referee != null && value is EntityID<*> && value.table == referee!!.table) value.value // flush
+
             val valueTypeMismatch = value is EntityID<*> && value.table is CompositeIdTable && this.columnType !is EntityIDColumnType<*>
-            writeValues[this as Column<Any?>] = if (valueTypeMismatch) (value as EntityID<*>)._value else value
+            entityCache.stageWrite(o, column, if (valueTypeMismatch) (value as EntityID<*>)._value else value)
             if (o.isPersistedIn(transaction, entityCache)) {
                 entityCache.scheduleUpdate(klass, o)
             }
@@ -449,6 +536,7 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
                 table.deleteWhere { table.id eq entityId }
             }
         }
+        TransactionManager.current().entityCache.forget(this)
         klass.removeFromCache(this)
     }
 
@@ -461,67 +549,57 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
      * @sample org.jetbrains.exposed.v1.tests.shared.entities.EntityHookTest.testCallingFlushNotifiesEntityHookSubscribers
      */
     open fun flush(batch: EntityBatchUpdate? = null): Boolean {
-        if (isNewEntity()) {
-            TransactionManager.current().entityCache.flushInserts(this.klass.table)
+        val entityCache = TransactionManager.current().entityCache
+        if (isNewEntity(entityCache)) {
+            entityCache.flushInserts(this.klass.table)
             return true
         }
-        if (writeValues.isNotEmpty()) {
-            if (batch == null) {
-                val table = klass.table
-                // Store values before update to prevent flush inside UpdateStatement
 
-                @Suppress("VariableNaming")
-                val _writeValues = writeValues.toMap()
-                storeWrittenValues()
-                // In case of batch all changes will be registered after all entities flushed
-                TransactionManager.current().registerChange(klass, id, EntityChangeType.Updated)
-                executeAsPartOfEntityLifecycle {
-                    table.update({ table.id eq id }) {
-                        for ((c, v) in _writeValues) {
-                            it[c] = v
-                        }
+        val pending = entityCache.dirtyValues(this).toMap()
+        if (pending.isEmpty()) return false
+
+        // Store values before update to prevent flush inside UpdateStatement
+        storeWrittenValues()
+
+        if (batch == null) {
+            val table = klass.table
+            // In case of batch all changes will be registered after all entities flushed
+            TransactionManager.current().registerChange(klass, id, EntityChangeType.Updated)
+            executeAsPartOfEntityLifecycle {
+                table.update({ table.id eq id }) {
+                    for ((c, v) in pending) {
+                        it[c] = v
                     }
                 }
-            } else {
-                batch.addBatch(this)
-                for ((c, v) in writeValues) {
-                    batch[c] = v
-                }
-                storeWrittenValues()
             }
-
-            return true
-        }
-        return false
-    }
-
-    /** Transfers initial column-value mappings from [writeValues] to [readValues] and clears the former once complete. */
-    fun storeWrittenValues() {
-        val lazyColumnsForTable = LazyEntityField.lazyColumns[klass.table] ?: emptySet()
-        if (_readValues != null) {
-            for ((c, v) in writeValues) {
-                // Skip lazy columns from readValues (already cached above)
-                if (c in lazyColumnsForTable) {
-                    continue
-                }
-
-                val unwrappedValue = if (c.columnType is ColumnWithTransform<*, *>) {
-                    (c.columnType as ColumnWithTransform<Any, Any>).unwrapRecursive(v)
-                } else {
-                    v
-                }
-                _readValues!![c] = unwrappedValue
-            }
-            if (klass.dependsOnColumns.any { it.table == klass.table && !_readValues!!.hasValue(it) }) {
-                _readValues = null
+        } else {
+            batch.addBatch(this)
+            for ((c, v) in pending) {
+                batch[c] = v
             }
         }
-        // clear write values
-        writeValues.clear()
+
+        return true
     }
 
     /**
-     * Stores a [value] for a [table] `id` column in this Entity's [writeValues] map.
+     * Marks the values in [writeValues] as sent to the database, which moves them to the values the current
+     * transaction has flushed but not committed. They become part of [readValues] at once, and of the committed
+     * snapshot when the transaction commits.
+     */
+    fun storeWrittenValues() {
+        TransactionManager.currentOrNull()?.entityCache?.markFlushed(this)
+        // A new entity's snapshot only holds client-side defaults. Without the rest of its row it is reloaded on read.
+        val committed = _readValues ?: return
+        if (id._value != null && klass.dependsOnColumns.any { it.table == klass.table && !committed.hasValue(it) && !isStaged(it) }) {
+            _readValues = null
+        }
+    }
+
+    private fun isStaged(column: Column<*>): Boolean = stagedValueOrNone(column as Column<Any?>) !== NoStagedValue
+
+    /**
+     * Stages a [value] for a [table] `id` column in the current transaction's [EntityCache].
      * If the `id` column wraps a composite value, each non-null component value is stored for its component column.
      */
     @Suppress("UNCHECKED_CAST")
@@ -530,7 +608,7 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
             writeCompositeIdColumnValue(table, id)
             value._value = null
         } ?: run {
-            writeValues[table.id as Column<Any?>] = value
+            stageWrite(table.id as Column<Any?>, value)
         }
     }
 
@@ -543,7 +621,7 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
             }
             if (column in id) { // so we skip autoincrement columns and autogenerated columns
                 id[column as Column<EntityID<Any>>]?.let {
-                    writeValues[column as Column<Any?>] = it
+                    stageWrite(column as Column<Any?>, it)
                 }
             }
         }

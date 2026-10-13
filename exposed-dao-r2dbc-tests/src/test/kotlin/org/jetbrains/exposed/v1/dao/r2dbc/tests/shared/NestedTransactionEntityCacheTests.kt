@@ -10,17 +10,14 @@ import org.jetbrains.exposed.v1.dao.r2dbc.IntEntityClass
 import org.jetbrains.exposed.v1.dao.r2dbc.flushCache
 import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
 import org.jetbrains.exposed.v1.r2dbc.selectAll
-import org.jetbrains.exposed.v1.r2dbc.tests.MISSING_JDBC_TEST
 import org.jetbrains.exposed.v1.r2dbc.tests.R2dbcDatabaseTestsBase
 import org.jetbrains.exposed.v1.r2dbc.transactions.inTopLevelSuspendTransaction
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
-import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 
-@Tag(MISSING_JDBC_TEST)
 class NestedTransactionEntityCacheTests : R2dbcDatabaseTestsBase() {
 
     object Items : IntIdTable("nested_cache_items") {
@@ -151,6 +148,54 @@ class NestedTransactionEntityCacheTests : R2dbcDatabaseTestsBase() {
             runCatching {
                 suspendTransaction {
                     assertEquals("name1", Items.selectAll().single()[Items.name])
+                    throw Boom()
+                }
+            }
+
+            assertEquals("name1", item.name)
+            assertEquals("name1", Items.selectAll().single()[Items.name])
+        }
+    }
+
+    @Test
+    fun testNestedRollbackKeepsOuterInsertItForcedOut() {
+        withTables(Items, configure = { useNestedTransactions = true }) {
+            // The non-suspending `new` leaves the insert queued.
+            val item = Item.new {
+                name = "name0"
+                note = "note0"
+            }
+
+            runCatching {
+                suspendTransaction {
+                    assertEquals("name0", Items.selectAll().single()[Items.name])
+                    throw Boom()
+                }
+            }
+
+            assertEquals("name0", item.name)
+            flushCache()
+            assertEquals(listOf("name0"), Items.selectAll().map { it[Items.name] }.toList())
+            assertEquals("name0", assertNotNull(Item.findById(item.id)).name)
+        }
+    }
+
+    @Test
+    fun testRollbackKeepsOuterWriteForcedOutByCommittedInnerTransaction() {
+        withTables(Items, configure = { useNestedTransactions = true }) {
+            val item = Item.newSuspend {
+                name = "name0"
+                note = "note0"
+            }
+            flushCache()
+
+            item.name = "name1"
+
+            runCatching {
+                suspendTransaction {
+                    suspendTransaction {
+                        assertEquals("name1", Items.selectAll().single()[Items.name])
+                    }
                     throw Boom()
                 }
             }
