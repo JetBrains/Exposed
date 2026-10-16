@@ -111,9 +111,11 @@ private fun Project.createDbTestTaskByDialect(db: TestDb, taskName: String, dial
             filter {
                 // exclude all test classes in Spring modules:
                 // spring-transaction, spring7-transaction, spring7-reactive-transaction
-                // exposed-spring-boot-starter, exposed-spring-boot4-starter, exposed-spring-boot4-starter-r2dbc
+                // exposed-spring-boot-starter, exposed-spring-boot4-starter, exposed-spring-boot4-starter-r2dbc,
+                // exposed-spring-data
                 exclude(
                     "org/jetbrains/exposed/v1/spring/*",
+                    "org/jetbrains/exposed/v1/spring/data/**",
                     "org/jetbrains/exposed/v1/spring7/*",
                     "org/jetbrains/exposed/v1/jdbc-template/*",
                     "org/jetbrains/exposed/v1/database-client/*",
