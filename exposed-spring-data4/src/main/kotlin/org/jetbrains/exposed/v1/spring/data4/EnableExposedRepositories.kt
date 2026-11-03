@@ -22,6 +22,16 @@ import kotlin.reflect.KClass
  * If neither [value] nor [basePackages] or [basePackageClasses] are set, Spring Data scans the package of the class
  * annotated with this annotation and its subpackages. Use the filters to narrow or customize that scan.
  *
+ * ## Ahead-of-time processing and native images
+ *
+ * Spring AOT registers runtime hints for each repository's table, entity, and statically declared query projections. This
+ * includes projections returned from `query { }` default methods and wrapper types such as `List`, `Optional`, `Page`,
+ * `Slice`, `Window`, and `Stream`.
+ *
+ * Projection types that are only known at runtime, such as dynamic projections or a generic `query<T> { }` result, must be
+ * registered separately with `@RegisterReflectionForBinding`. Interface projections also require JDK proxy hints for the
+ * projection interface and `TargetAware`, `SpringProxy`, and `DecoratingProxy`.
+ *
  * @property value Alias for [basePackages].
  * @property basePackages Packages to scan for repository interfaces.
  * @property basePackageClasses Marker classes whose packages are scanned.
