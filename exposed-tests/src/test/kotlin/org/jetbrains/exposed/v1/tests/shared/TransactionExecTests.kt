@@ -101,6 +101,11 @@ class TransactionExecTests : DatabaseTestsBase() {
         assertEquals(StatementType.INSERT, inferStatementType("WITH cte AS (SELECT 1 AS n) INSERT INTO t SELECT n FROM cte"))
         assertEquals(StatementType.DELETE, inferStatementType("WITH cte AS (SELECT id FROM t) DELETE FROM t WHERE id IN (SELECT id FROM cte)"))
         assertEquals(StatementType.UPDATE, inferStatementType("WITH cte AS (SELECT 1) UPDATE t SET n = 1"))
+        assertEquals(StatementType.SELECT, inferStatementType("WITH a AS (SELECT 'it''s (' AS x) SELECT * FROM a"))
+        assertEquals(StatementType.SELECT, inferStatementType("WITH cte AS (SELECT 1) -- update later\nSELECT * FROM cte"))
+        assertEquals(StatementType.SELECT, inferStatementType("WITH cte AS (SELECT 1) /* delete ( */ SELECT * FROM cte"))
+        assertEquals(StatementType.DELETE, inferStatementType("WITH cte AS (SELECT 1 -- don't count )\n) DELETE FROM t"))
+        assertNull(inferStatementType("WITH cte AS (SELECT 1) -- SELECT"))
         assertNull(inferStatementType("WITHOUT_TABLE"))
     }
 

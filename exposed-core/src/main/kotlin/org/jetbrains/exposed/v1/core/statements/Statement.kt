@@ -141,6 +141,21 @@ private val cteMainStatementTypes = listOf(
 )
 
 /**
+ * Returns the index of the last character of the quoted string or SQL comment that begins at [start],
+ * [start] itself if neither begins there, or `null` if it is never terminated.
+ */
+private fun String.skipQuotedOrComment(start: Int): Int? {
+    val (terminator, searchFrom) = when {
+        this[start] == '\'' || this[start] == '"' -> this[start].toString() to start + 1
+        startsWith("--", start) -> "\n" to start + 2
+        startsWith("/*", start) -> "*/" to start + 2
+        else -> return start
+    }
+    val end = indexOf(terminator, searchFrom)
+    return if (end == -1) null else end + terminator.lastIndex
+}
+
+/**
  * Returns the [StatementType] that matches the leading word of the provided SQL [stmt],
  * or `null` if no match is found.
  *
@@ -158,13 +173,9 @@ fun inferStatementType(stmt: String): StatementType? {
     var depth = 0
     var index = withKeyword.length
     while (index < sql.length) {
+        index = sql.skipQuotedOrComment(index) ?: return null
         val char = sql[index]
         when {
-            char == '\'' || char == '"' -> {
-                val end = sql.indexOf(char, index + 1)
-                if (end == -1) return null
-                index = end
-            }
             char == '(' -> depth++
             char == ')' -> depth--
             depth == 0 && char.isLetter() -> {
