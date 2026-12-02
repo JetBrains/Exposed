@@ -56,7 +56,12 @@ fun StatementContext.expandArgs(transaction: Transaction): String {
                     append(sql.substring(lastPos, i))
                     lastPos = i + 1
                     val (col, value) = iterator.next()
-                    append((col as IColumnType<Any>).valueToString(value))
+                    // exec() accepts explicit null arguments for non-nullable column types, so log them without throwing
+                    if (value == null && !col.nullable) {
+                        append("NULL")
+                    } else {
+                        append((col as IColumnType<Any>).valueToString(value))
+                    }
                 }
                 '\'', '\"' -> {
                     when {
