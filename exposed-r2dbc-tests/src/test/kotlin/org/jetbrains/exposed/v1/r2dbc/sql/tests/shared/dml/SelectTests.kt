@@ -608,6 +608,35 @@ class SelectTests : R2dbcDatabaseTestsBase() {
         }
     }
 
+    /* EXPOSED-1121 block comment delimiters in the comment content closed the wrapper early, enabling SQL injection */
+    @Test
+    fun testCommentRejectsBlockCommentDelimiters() {
+        withCitiesAndUsers { cities, _, _ ->
+            val maliciousContent = "trace */ (SELECT name FROM cities) AS leaked, /* "
+            val query = cities.selectAll()
+
+            expectException<IllegalArgumentException> {
+                query.comment(maliciousContent)
+            }
+            expectException<IllegalArgumentException> {
+                query.adjustComments(AbstractQuery.CommentPosition.BACK, maliciousContent)
+            }
+
+            // Defense in depth: prepareSQL must also fail if unvalidated content reaches the comments map directly
+            @Suppress("UNCHECKED_CAST")
+            val comments = query.comments as MutableMap<AbstractQuery.CommentPosition, String>
+            comments[AbstractQuery.CommentPosition.FRONT] = maliciousContent
+            expectException<IllegalArgumentException> {
+                query.prepareSQL(this, false)
+            }
+
+            // Only the exact delimiter sequences are rejected; single '*' and '/' characters are still allowed
+            val safeQuery = cities.selectAll()
+            val originalSql = safeQuery.prepareSQL(this, false)
+            assertEquals("/*trace_id/42**/ $originalSql", safeQuery.comment("trace_id/42*").prepareSQL(this, false))
+        }
+    }
+
     @Test
     fun testSelectWithLimitAndOffset() {
         val alphabet = object : Table("alphabet") {
