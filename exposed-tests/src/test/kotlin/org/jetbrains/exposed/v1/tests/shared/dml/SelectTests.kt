@@ -644,6 +644,16 @@ class SelectTests : DatabaseTestsBase() {
                 query.adjustComments(AbstractQuery.CommentPosition.BACK, maliciousContent)
             }
 
+            // A leading '!' renders as '/*!', which MySQL and MariaDB execute as SQL
+            expectException<IllegalArgumentException> {
+                query.comment("!50000 (SELECT name FROM cities) AS leaked")
+            }
+
+            // A trailing '/' joins the wrapper's closing '*/' into a nested comment opener on dialects like PostgreSQL
+            expectException<IllegalArgumentException> {
+                query.adjustComments(AbstractQuery.CommentPosition.BACK, "trace/")
+            }
+
             // Defense in depth: prepareSQL must also fail if unvalidated content reaches the comments map directly
             @Suppress("UNCHECKED_CAST")
             val comments = query.comments as MutableMap<AbstractQuery.CommentPosition, String>
