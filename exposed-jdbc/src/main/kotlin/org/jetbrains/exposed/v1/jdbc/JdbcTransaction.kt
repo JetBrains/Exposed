@@ -338,16 +338,14 @@ open class JdbcTransaction(
 
     /** Closes a [statement] and removes it from the registered statements, if it was registered. */
     internal fun releaseStatement(statement: JdbcPreparedStatementApi) {
-        if (executedStatements.remove(statement)) openResultSetsCount--
         statement.closeIfPossible()
+        if (executedStatements.remove(statement)) openResultSetsCount--
     }
 
     /** Closes a [result] and releases the statement that produced it. */
     internal fun releaseResult(result: JdbcResult) {
         val resultSet = result.result
         val owner = result.owner
-        result.owner = null
-        result.ownerTransaction = null
         // Read the fallback before closing: some drivers reject getStatement() on a closed result set.
         val unregisteredStatement = if (owner == null && !resultSet.isClosed) resultSet.statement else null
         // The result set is closed before its statement so that pools such as Agroal do not report a leak (EXPOSED-373).
@@ -358,6 +356,8 @@ open class JdbcTransaction(
                 owner != null -> releaseStatement(owner)
                 unregisteredStatement != null && !unregisteredStatement.isClosed -> unregisteredStatement.close()
             }
+            result.owner = null
+            result.ownerTransaction = null
         }
     }
 

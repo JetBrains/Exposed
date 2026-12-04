@@ -9,16 +9,19 @@ import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.core.statements.api.PreparedStatementApi
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.statements.api.JdbcPreparedStatementApi
 import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcPreparedStatementImpl
 import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcResult
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
 import org.junit.jupiter.api.Test
 import java.sql.PreparedStatement
+import java.sql.SQLException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -257,6 +260,42 @@ class StatementReleaseTests : DatabaseTestsBase() {
             } finally {
                 unregisterInterceptor(failingInterceptor)
             }
+        }
+    }
+
+    @Test
+    fun testFailedCloseKeepsStatementRegisteredForTransactionCleanup() {
+        withTables(Items) {
+            Items.insert {
+                it[id] = 1
+                it[name] = "one"
+            }
+
+            var closeAttempts = 0
+            lateinit var underlying: PreparedStatement
+            val query = object : Query(Items, null) {
+                override fun prepared(transaction: JdbcTransaction, sql: String): JdbcPreparedStatementApi {
+                    val delegate = super.prepared(transaction, sql)
+                    underlying = (delegate as JdbcPreparedStatementImpl).statement
+                    return object : JdbcPreparedStatementApi by delegate {
+                        override fun closeIfPossible() {
+                            closeAttempts++
+                            if (closeAttempts == 1) throw SQLException("transient close failure")
+                            delegate.closeIfPossible()
+                        }
+                    }
+                }
+            }
+
+            assertFailsWith<SQLException> {
+                query.toList()
+            }
+            assertEquals(1, closeAttempts)
+            assertFalse(underlying.isClosed, "statement stays open after failed close")
+
+            closeExecutedStatements()
+            assertEquals(2, closeAttempts, "transaction cleanup retries closing the statement")
+            assertTrue(underlying.isClosed, "statement closed on transaction cleanup retry")
         }
     }
 }
