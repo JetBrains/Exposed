@@ -1,12 +1,15 @@
 package org.jetbrains.exposed.v1.tests.shared
 
 import nl.altindag.log.LogCaptor
+import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.exposedLogger
+import org.jetbrains.exposed.v1.core.statements.Statement
 import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
+import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.statements.api.PreparedStatementApi
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.Query
@@ -14,6 +17,7 @@ import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.statements.BlockingExecutable
 import org.jetbrains.exposed.v1.jdbc.statements.api.JdbcPreparedStatementApi
 import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcPreparedStatementImpl
 import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcResult
@@ -21,6 +25,7 @@ import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
 import org.junit.jupiter.api.Test
 import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.sql.SQLException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -296,6 +301,45 @@ class StatementReleaseTests : DatabaseTestsBase() {
             closeExecutedStatements()
             assertEquals(2, closeAttempts, "transaction cleanup retries closing the statement")
             assertTrue(underlying.isClosed, "statement closed on transaction cleanup retry")
+        }
+    }
+
+    @Test
+    fun testCustomBlockingExecutableReturningRawResultSetStaysOpenUntilReleased() {
+        withTables(Items) {
+            Items.insert {
+                it[id] = 1
+                it[name] = "one"
+            }
+            val capture = captureStatements()
+
+            val customExecutable = object :
+                Statement<ResultSet>(StatementType.SELECT, listOf(Items)),
+                BlockingExecutable<ResultSet, Statement<ResultSet>> {
+                override val statement: Statement<ResultSet>
+                    get() = this
+
+                override fun JdbcPreparedStatementApi.executeInternal(transaction: JdbcTransaction): ResultSet =
+                    executeQuery().result
+
+                override fun prepareSQL(transaction: Transaction, prepared: Boolean): String =
+                    "SELECT ${transaction.identity(Items.name)} FROM ${transaction.identity(Items)}"
+
+                override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> = emptyList()
+            }
+
+            val rs = exec(customExecutable)
+            assertNotNull(rs)
+            val customStatement = capture.last
+            if (db.supportsMultipleResultSets) {
+                assertFalse(rs.isClosed, "raw ResultSet returned by custom BlockingExecutable stays open")
+                assertFalse(customStatement.isClosed, "statement behind custom BlockingExecutable stays open")
+            }
+            assertTrue(rs.next())
+            assertEquals("one", rs.getString(1))
+
+            closeExecutedStatements()
+            assertTrue(customStatement.isClosed, "custom BlockingExecutable statement closed on transaction cleanup")
         }
     }
 }

@@ -11,6 +11,12 @@ import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcResult
 import java.sql.SQLException
 
 /**
+ * Marker for internal anonymous [BlockingExecutable] implementations that never return an open cursor,
+ * so [executeIn] can close their statement right after interceptors run without altering public API.
+ */
+internal interface SelfClosingExecutable
+
+/**
  * Executable provides a customizable execution mechanism for SQL statements within a transaction.
  *
  * This interface allows implementing classes to define specific execution logic specific to a JDBC driver
@@ -162,15 +168,20 @@ internal fun <T, S : Statement<T>> BlockingExecutable<T, S>.executeIn(
     }
     transaction.currentStatement = null
 
-    // Only a statement that hands out a result set must outlive its execution: it stays registered with the
-    // transaction until that result is released. Every other statement is closed once the interceptors have seen it.
-    val retainsResultSet = result is ResultApi
-    if (retainsResultSet) {
-        (result as? JdbcResult)?.let {
-            it.owner = statement
-            it.ownerTransaction = transaction
+    // Built-in non-cursor executables never return an open result set, so their statement can be closed right after
+    // interceptors run. Everything else (queries returning ResultApi and custom BlockingExecutable implementations
+    // whose return value may hold an open cursor) stays registered until released or until the transaction ends.
+    val closeImmediately = closesStatementAfterExecution()
+    if (!closeImmediately) {
+        if (result is ResultApi) {
+            (result as? JdbcResult)?.let {
+                it.owner = statement
+                it.ownerTransaction = transaction
+            }
+            transaction.registerStatement(statement)
+        } else {
+            transaction.executedStatements.add(statement)
         }
-        transaction.registerStatement(statement)
     }
     var interceptorsCompleted = false
     try {
@@ -178,19 +189,29 @@ internal fun <T, S : Statement<T>> BlockingExecutable<T, S>.executeIn(
         transaction.interceptors.forEach { it.afterExecution(transaction, contexts, statement) }
         interceptorsCompleted = true
     } finally {
-        cleanupAfterExecution(transaction, statement, result, retainsResultSet, interceptorsCompleted)
+        cleanupAfterExecution(transaction, statement, result, closeImmediately, interceptorsCompleted)
     }
     return result to contexts
+}
+
+private fun BlockingExecutable<*, *>.closesStatementAfterExecution(): Boolean = when (this) {
+    is SelfClosingExecutable,
+    is InsertBlockingExecutable<*, *>,
+    is UpdateBlockingExecutable,
+    is DeleteBlockingExecutable,
+    is InsertSelectBlockingExecutable,
+    is MergeBlockingExecutable -> true
+    else -> false
 }
 
 private fun cleanupAfterExecution(
     transaction: JdbcTransaction,
     statement: JdbcPreparedStatementApi,
     result: Any?,
-    retainsResultSet: Boolean,
+    closeImmediately: Boolean,
     interceptorsCompleted: Boolean
 ) {
-    if (!retainsResultSet) {
+    if (closeImmediately) {
         if (interceptorsCompleted) statement.closeIfPossible() else statement.closeQuietly()
         return
     }
@@ -198,11 +219,24 @@ private fun cleanupAfterExecution(
     if (result is JdbcResult) {
         transaction.releaseResultQuietly(result)
     } else {
-        try {
+        releaseTrackedStatementQuietly(transaction, statement, countsAsResultSet = result is ResultApi)
+    }
+}
+
+private fun releaseTrackedStatementQuietly(
+    transaction: JdbcTransaction,
+    statement: JdbcPreparedStatementApi,
+    countsAsResultSet: Boolean
+) {
+    try {
+        if (countsAsResultSet) {
             transaction.releaseStatement(statement)
-        } catch (cause: SQLException) {
-            exposedLogger.debug("Failed to release a statement after an interceptor error", cause)
+        } else {
+            statement.closeIfPossible()
+            transaction.executedStatements.remove(statement)
         }
+    } catch (cause: SQLException) {
+        exposedLogger.debug("Failed to release a statement after an interceptor error", cause)
     }
 }
 

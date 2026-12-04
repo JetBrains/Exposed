@@ -15,6 +15,7 @@ import org.jetbrains.exposed.v1.core.statements.api.ResultApi
 import org.jetbrains.exposed.v1.core.transactions.withThreadLocalTransaction
 import org.jetbrains.exposed.v1.exceptions.LongQueryException
 import org.jetbrains.exposed.v1.jdbc.statements.BlockingExecutable
+import org.jetbrains.exposed.v1.jdbc.statements.SelfClosingExecutable
 import org.jetbrains.exposed.v1.jdbc.statements.api.JdbcPreparedStatementApi
 import org.jetbrains.exposed.v1.jdbc.statements.executeIn
 import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcResult
@@ -174,7 +175,7 @@ open class JdbcTransaction(
             ?: StatementType.entries.find { stmt.trim().startsWith(it.name, true) }
             ?: StatementType.OTHER
 
-        return exec(object : Statement<T>(type, emptyList()), BlockingExecutable<T, Statement<T>> {
+        return exec(object : Statement<T>(type, emptyList()), BlockingExecutable<T, Statement<T>>, SelfClosingExecutable {
             override val statement: Statement<T>
                 get() = this
 
