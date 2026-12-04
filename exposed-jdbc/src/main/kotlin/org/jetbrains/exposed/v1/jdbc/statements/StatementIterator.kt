@@ -1,7 +1,6 @@
 package org.jetbrains.exposed.v1.jdbc.statements
 
 import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcResult
-import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import java.sql.ResultSet
 
 internal abstract class StatementIterator<T, RR>(
@@ -19,7 +18,7 @@ internal abstract class StatementIterator<T, RR>(
         set(value) {
             field = value
             if (!field) {
-                TransactionManager.current().releaseResult(jdbcResult)
+                jdbcResult.releaseResult()
             }
         }
 

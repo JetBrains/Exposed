@@ -158,7 +158,6 @@ internal fun <T, S : Statement<T>> BlockingExecutable<T, S>.executeIn(
     } catch (cause: SQLException) {
         throw ExposedSQLException(cause, contexts, transaction)
     } finally {
-        // A failed statement is never handed to anyone, so nothing else would close it.
         if (!executed) statement.closeQuietly()
     }
     transaction.currentStatement = null
@@ -167,16 +166,44 @@ internal fun <T, S : Statement<T>> BlockingExecutable<T, S>.executeIn(
     // transaction until that result is released. Every other statement is closed once the interceptors have seen it.
     val retainsResultSet = result is ResultApi
     if (retainsResultSet) {
-        (result as? JdbcResult)?.owner = statement
+        (result as? JdbcResult)?.let {
+            it.owner = statement
+            it.ownerTransaction = transaction
+        }
         transaction.registerStatement(statement)
     }
+    var interceptorsCompleted = false
     try {
         JdbcTransaction.globalInterceptors.forEach { it.afterExecution(transaction, contexts, statement) }
         transaction.interceptors.forEach { it.afterExecution(transaction, contexts, statement) }
+        interceptorsCompleted = true
     } finally {
-        if (!retainsResultSet) statement.closeIfPossible()
+        cleanupAfterExecution(transaction, statement, result, retainsResultSet, interceptorsCompleted)
     }
     return result to contexts
+}
+
+private fun cleanupAfterExecution(
+    transaction: JdbcTransaction,
+    statement: JdbcPreparedStatementApi,
+    result: Any?,
+    retainsResultSet: Boolean,
+    interceptorsCompleted: Boolean
+) {
+    if (!retainsResultSet) {
+        if (interceptorsCompleted) statement.closeIfPossible() else statement.closeQuietly()
+        return
+    }
+    if (interceptorsCompleted) return
+    if (result is JdbcResult) {
+        transaction.releaseResultQuietly(result)
+    } else {
+        try {
+            transaction.releaseStatement(statement)
+        } catch (cause: SQLException) {
+            exposedLogger.debug("Failed to release a statement after an interceptor error", cause)
+        }
+    }
 }
 
 private fun JdbcPreparedStatementApi.closeQuietly() {

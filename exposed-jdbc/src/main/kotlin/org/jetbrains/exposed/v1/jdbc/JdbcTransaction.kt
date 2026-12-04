@@ -23,6 +23,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.JdbcTransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.createTransactionContext
 import org.jetbrains.exposed.v1.jdbc.transactions.transactionManager
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.util.*
 import java.util.concurrent.TimeUnit
 
@@ -295,7 +296,19 @@ open class JdbcTransaction(
         query: BlockingExecutable<ResultApi, *>,
         body: Statement<ResultApi>.(ResultSet) -> R
     ): R? = exec(stmt = query) {
-        body((it as JdbcResult).result)
+        val jdbcResult = it as JdbcResult
+        var completed = false
+        var returnedResultSet = false
+        try {
+            body(jdbcResult.result).also { returned ->
+                completed = true
+                returnedResultSet = returned === jdbcResult.result
+            }
+        } finally {
+            if (!returnedResultSet) {
+                if (completed) releaseResult(jdbcResult) else releaseResultQuietly(jdbcResult)
+            }
+        }
     }
 
     internal fun execQuery(query: BlockingExecutable<ResultApi, *>): JdbcResult = exec(stmt = query) { it as JdbcResult }
@@ -333,11 +346,27 @@ open class JdbcTransaction(
     internal fun releaseResult(result: JdbcResult) {
         val resultSet = result.result
         val owner = result.owner
+        result.owner = null
+        result.ownerTransaction = null
         // Read the fallback before closing: some drivers reject getStatement() on a closed result set.
         val unregisteredStatement = if (owner == null && !resultSet.isClosed) resultSet.statement else null
         // The result set is closed before its statement so that pools such as Agroal do not report a leak (EXPOSED-373).
-        if (!resultSet.isClosed) resultSet.close()
-        if (owner != null) releaseStatement(owner) else unregisteredStatement?.close()
+        try {
+            if (!resultSet.isClosed) resultSet.close()
+        } finally {
+            when {
+                owner != null -> releaseStatement(owner)
+                unregisteredStatement != null && !unregisteredStatement.isClosed -> unregisteredStatement.close()
+            }
+        }
+    }
+
+    internal fun releaseResultQuietly(result: JdbcResult) {
+        try {
+            releaseResult(result)
+        } catch (cause: SQLException) {
+            exposedLogger.debug("Failed to release a result after an error", cause)
+        }
     }
 
     final override fun addLogger(vararg logger: SqlLogger): CompositeSqlLogger {

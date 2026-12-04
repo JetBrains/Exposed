@@ -1,8 +1,10 @@
 package org.jetbrains.exposed.v1.tests.shared
 
+import nl.altindag.log.LogCaptor
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.exposedLogger
 import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.core.statements.api.PreparedStatementApi
@@ -12,12 +14,15 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcPreparedStatementImpl
+import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcResult
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
 import org.junit.jupiter.api.Test
 import java.sql.PreparedStatement
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -163,6 +168,95 @@ class StatementReleaseTests : DatabaseTestsBase() {
 
             assertEquals(600, capture.statements.size)
             assertTrue(capture.statements.all { it.isClosed }, "every statement released before the transaction ended")
+        }
+    }
+
+    @Test
+    fun testExecQueryAndJdbcResultCloseDoNotAccumulateOrTriggerThreshold() {
+        val logCaptor = LogCaptor.forName(exposedLogger.name)
+        try {
+            withTables(Items, configure = { logTooMuchResultSetsThreshold = 1 }) {
+                Items.batchInsert(1..3) {
+                    this[Items.id] = it
+                    this[Items.name] = "n$it"
+                }
+                val capture = captureStatements()
+
+                repeat(5) {
+                    val count = execQuery(Items.selectAll()) { rs ->
+                        var rows = 0
+                        while (rs.next()) rows++
+                        rows
+                    }
+                    assertEquals(3, count)
+                    assertTrue(capture.last.isClosed, "execQuery with body")
+                }
+
+                repeat(5) {
+                    val count = exec(Items.selectAll())?.use { result ->
+                        val jdbcResult = result as JdbcResult
+                        var rows = 0
+                        while (jdbcResult.next()) rows++
+                        rows
+                    }
+                    assertEquals(3, count)
+                    assertTrue(capture.last.isClosed, "exec(query).use")
+                }
+
+                assertTrue(
+                    logCaptor.errorLogs.none { it.contains("exceeds 1 threshold") },
+                    "closed results must not trigger logTooMuchResultSetsThreshold"
+                )
+
+                val escaped = execQuery(Items.selectAll()) { it }
+                assertNotNull(escaped)
+                val escapedStatement = capture.last
+                if (db.supportsMultipleResultSets) {
+                    assertFalse(escaped.isClosed, "returned ResultSet stays open")
+                    assertFalse(escapedStatement.isClosed, "statement behind returned ResultSet stays open")
+                }
+                closeExecutedStatements()
+                assertTrue(escapedStatement.isClosed, "returned ResultSet statement released on closeExecutedStatements")
+            }
+        } finally {
+            logCaptor.clearLogs()
+            logCaptor.close()
+        }
+    }
+
+    @Test
+    fun testStatementReleasedWhenAfterExecutionInterceptorThrows() {
+        withTables(Items) {
+            Items.insert {
+                it[id] = 1
+                it[name] = "one"
+            }
+            val capture = captureStatements()
+            val failingInterceptor = object : StatementInterceptor {
+                override fun afterExecution(
+                    transaction: Transaction,
+                    contexts: List<StatementContext>,
+                    executedStatement: PreparedStatementApi
+                ) {
+                    error("interceptor failure")
+                }
+            }
+            registerInterceptor(failingInterceptor)
+            try {
+                val selectError = assertFailsWith<IllegalStateException> {
+                    Items.selectAll().toList()
+                }
+                assertEquals("interceptor failure", selectError.message)
+                assertTrue(capture.last.isClosed, "query statement closed when afterExecution throws")
+
+                val updateError = assertFailsWith<IllegalStateException> {
+                    Items.update({ Items.id eq 1 }) { it[name] = "two" }
+                }
+                assertEquals("interceptor failure", updateError.message)
+                assertTrue(capture.last.isClosed, "update statement closed when afterExecution throws")
+            } finally {
+                unregisterInterceptor(failingInterceptor)
+            }
         }
     }
 }

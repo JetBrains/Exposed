@@ -101,9 +101,13 @@ class JdbcPreparedStatementImpl(
     }
 
     override fun closeIfPossible() {
-        generatedKeysStatement?.let { if (!it.isClosed) it.close() }
+        val aux = generatedKeysStatement
         generatedKeysStatement = null
-        if (!statement.isClosed) statement.close()
+        try {
+            if (aux != null && !aux.isClosed) aux.close()
+        } finally {
+            if (!statement.isClosed) statement.close()
+        }
     }
 
     override fun executeBatch(): List<Int> {
