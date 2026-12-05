@@ -1,11 +1,20 @@
 package org.jetbrains.exposed.v1.jdbc.statements
 
 import org.jetbrains.exposed.v1.core.InternalApi
+import org.jetbrains.exposed.v1.core.exposedLogger
 import org.jetbrains.exposed.v1.core.statements.*
+import org.jetbrains.exposed.v1.core.statements.api.ResultApi
 import org.jetbrains.exposed.v1.exceptions.ExposedSQLException
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.statements.api.JdbcPreparedStatementApi
+import org.jetbrains.exposed.v1.jdbc.statements.jdbc.JdbcResult
 import java.sql.SQLException
+
+/**
+ * Marker for internal anonymous [BlockingExecutable] implementations that never return an open cursor,
+ * so [executeIn] can close their statement right after interceptors run without altering public API.
+ */
+internal interface SelfClosingExecutable
 
 /**
  * Executable provides a customizable execution mechanism for SQL statements within a transaction.
@@ -132,13 +141,55 @@ internal fun <T, S : Statement<T>> BlockingExecutable<T, S>.executeIn(
     }
 
     val statement = try {
-        prepared(transaction, statement.prepareSQL(transaction)).apply {
-            timeout = transaction.queryTimeout
-        }
+        prepared(transaction, statement.prepareSQL(transaction))
     } catch (e: SQLException) {
         throw ExposedSQLException(e, contexts, transaction)
     }
-    contexts.forEachIndexed { _, context ->
+    var executed = false
+    val result = try {
+        executePrepared(statement, transaction, contexts).also { executed = true }
+    } finally {
+        if (!executed) statement.closeQuietly()
+    }
+    transaction.currentStatement = null
+
+    // Built-in non-cursor executables never return an open result set, so their statement can be closed right after
+    // interceptors run. Everything else (queries returning ResultApi and custom BlockingExecutable implementations
+    // whose return value may hold an open cursor) stays registered until released or until the transaction ends.
+    val closeImmediately = closesStatementAfterExecution()
+    if (!closeImmediately) {
+        if (result is ResultApi) {
+            (result as? JdbcResult)?.let {
+                it.owner = statement
+                it.ownerTransaction = transaction
+            }
+            transaction.registerStatement(statement)
+        } else {
+            transaction.executedStatements.add(statement)
+        }
+    }
+    var interceptorsCompleted = false
+    try {
+        JdbcTransaction.globalInterceptors.forEach { it.afterExecution(transaction, contexts, statement) }
+        transaction.interceptors.forEach { it.afterExecution(transaction, contexts, statement) }
+        interceptorsCompleted = true
+    } finally {
+        cleanupAfterExecution(transaction, statement, result, closeImmediately, interceptorsCompleted)
+    }
+    return result to contexts
+}
+
+private fun <T, S : Statement<T>> BlockingExecutable<T, S>.executePrepared(
+    statement: JdbcPreparedStatementApi,
+    transaction: JdbcTransaction,
+    contexts: List<StatementContext>
+): T? {
+    try {
+        statement.timeout = transaction.queryTimeout
+    } catch (e: SQLException) {
+        throw ExposedSQLException(e, contexts, transaction)
+    }
+    contexts.forEach { context ->
         statement.fillParameters(context.args)
         // REVIEW
         if (contexts.size > 1 || isAlwaysBatch) statement.addBatch()
@@ -149,15 +200,63 @@ internal fun <T, S : Statement<T>> BlockingExecutable<T, S>.executeIn(
 
     transaction.currentStatement = statement
     transaction.interceptors.forEach { it.afterStatementPrepared(transaction, statement) }
-    val result = try {
+    return try {
         statement.executeInternal(transaction)
     } catch (cause: SQLException) {
         throw ExposedSQLException(cause, contexts, transaction)
     }
-    transaction.currentStatement = null
-    transaction.executedStatements.add(statement)
+}
 
-    JdbcTransaction.globalInterceptors.forEach { it.afterExecution(transaction, contexts, statement) }
-    transaction.interceptors.forEach { it.afterExecution(transaction, contexts, statement) }
-    return result to contexts
+private fun BlockingExecutable<*, *>.closesStatementAfterExecution(): Boolean = when (this) {
+    is SelfClosingExecutable,
+    is InsertBlockingExecutable<*, *>,
+    is UpdateBlockingExecutable,
+    is DeleteBlockingExecutable,
+    is InsertSelectBlockingExecutable,
+    is MergeBlockingExecutable -> true
+    else -> false
+}
+
+private fun cleanupAfterExecution(
+    transaction: JdbcTransaction,
+    statement: JdbcPreparedStatementApi,
+    result: Any?,
+    closeImmediately: Boolean,
+    interceptorsCompleted: Boolean
+) {
+    if (closeImmediately) {
+        if (interceptorsCompleted) statement.closeIfPossible() else statement.closeQuietly()
+        return
+    }
+    if (interceptorsCompleted) return
+    if (result is JdbcResult) {
+        transaction.releaseResultQuietly(result)
+    } else {
+        releaseTrackedStatementQuietly(transaction, statement, countsAsResultSet = result is ResultApi)
+    }
+}
+
+private fun releaseTrackedStatementQuietly(
+    transaction: JdbcTransaction,
+    statement: JdbcPreparedStatementApi,
+    countsAsResultSet: Boolean
+) {
+    try {
+        if (countsAsResultSet) {
+            transaction.releaseStatement(statement)
+        } else {
+            statement.closeIfPossible()
+            transaction.executedStatements.remove(statement)
+        }
+    } catch (cause: SQLException) {
+        exposedLogger.debug("Failed to release a statement after an interceptor error", cause)
+    }
+}
+
+private fun JdbcPreparedStatementApi.closeQuietly() {
+    try {
+        closeIfPossible()
+    } catch (cause: SQLException) {
+        exposedLogger.debug("Failed to close a statement after a failed execution", cause)
+    }
 }
