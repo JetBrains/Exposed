@@ -95,7 +95,7 @@ inline fun Op<Boolean>.orIfNotNull(op: () -> Op<Boolean>?): Op<Boolean> = orIfNo
 /** Checks if this expression is equal to some [t] value. */
 @LowPriorityInOverloadResolution
 infix fun <T> ExpressionWithColumnType<T>.eq(t: T): Op<Boolean> = when {
-    isStoredAsNull(t) -> isNull()
+    columnType.isStoredAsNull(t) -> isNull()
     (this as? Column<*>)?.isEntityIdentifier() == true -> table.mapIdComparison(t, ::EqOp)
     else -> EqOp(this, wrap(t))
 }
@@ -148,7 +148,7 @@ infix fun <T : Any, V : T?, E : EntityID<T>?> Expression<V>.eq(
 /** Checks if this expression is not equal to some [other] value. */
 @LowPriorityInOverloadResolution
 infix fun <T> ExpressionWithColumnType<T>.neq(other: T): Op<Boolean> = when {
-    isStoredAsNull(other) -> isNotNull()
+    columnType.isStoredAsNull(other) -> isNotNull()
     (this as? Column<*>)?.isEntityIdentifier() == true -> table.mapIdComparison(other, ::NeqOp)
     else -> NeqOp(this, wrap(other))
 }
@@ -923,9 +923,10 @@ infix fun <T> ExpressionWithColumnType<T>.notInTable(table: Table): InTableOp = 
  * as their transformers can map `null` to a non-null database value and vice versa.
  */
 @Suppress("UNCHECKED_CAST")
-private fun ExpressionWithColumnType<*>.isStoredAsNull(value: Any?): Boolean {
-    val transformType = columnType as? ColumnWithTransform<*, *> ?: return value == null
+private fun IColumnType<*>.isStoredAsNull(value: Any?): Boolean {
+    val transformType = this as? ColumnWithTransform<*, *> ?: return value == null
     val mapsNullValues = transformType is NullableColumnWithTransform<*, *> || transformType is NonNullableColumnWithTransform<*, *>
-    if (value == null && !mapsNullValues) return true
-    return (transformType as ColumnWithTransform<Any?, Any?>).unwrapRecursive(value) == null
+    // like valueToDB(), a plain transformer passes null down to its delegate without calling unwrap
+    if (value == null && !mapsNullValues) return transformType.delegate.isStoredAsNull(null)
+    return transformType.delegate.isStoredAsNull((transformType.transformer as ColumnTransformer<Any?, Any?>).unwrap(value))
 }

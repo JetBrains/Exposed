@@ -546,4 +546,24 @@ class ColumnWithTransformTest : R2dbcDatabaseTestsBase() {
             assertEquals(textId, tester.selectAll().where { tester.description neq "" }.single()[tester.id])
         }
     }
+
+    @Test
+    fun testNestedTransformsUnderNullableTransformComparedWithNull() {
+        val tester = object : IntIdTable("tester") {
+            val value = integer("value")
+                .transform(wrap = { it.toLong() }, unwrap = { it.toInt() })
+                .transform(wrap = { it.toString() }, unwrap = { it.toLong() })
+                .nullable()
+                .transform(wrap = { it?.let { value -> "v$value" } }, unwrap = { it?.removePrefix("v") })
+        }
+
+        withTables(tester) {
+            val nullId = tester.insertAndGetId { it[value] = null }
+            val valueId = tester.insertAndGetId { it[value] = "v1" }
+
+            // the inner plain transforms never receive null, so the comparison must not pass null to them either
+            assertEquals(nullId, tester.selectAll().where { tester.value eq null }.single()[tester.id])
+            assertEquals(valueId, tester.selectAll().where { tester.value neq null }.single()[tester.id])
+        }
+    }
 }
