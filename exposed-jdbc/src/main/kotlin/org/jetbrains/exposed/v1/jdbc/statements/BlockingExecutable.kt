@@ -141,28 +141,13 @@ internal fun <T, S : Statement<T>> BlockingExecutable<T, S>.executeIn(
     }
 
     val statement = try {
-        prepared(transaction, statement.prepareSQL(transaction)).apply {
-            timeout = transaction.queryTimeout
-        }
+        prepared(transaction, statement.prepareSQL(transaction))
     } catch (e: SQLException) {
         throw ExposedSQLException(e, contexts, transaction)
     }
-    contexts.forEachIndexed { _, context ->
-        statement.fillParameters(context.args)
-        // REVIEW
-        if (contexts.size > 1 || isAlwaysBatch) statement.addBatch()
-    }
-    if (!transaction.db.supportsMultipleResultSets) {
-        transaction.closeExecutedStatements()
-    }
-
-    transaction.currentStatement = statement
-    transaction.interceptors.forEach { it.afterStatementPrepared(transaction, statement) }
     var executed = false
     val result = try {
-        statement.executeInternal(transaction).also { executed = true }
-    } catch (cause: SQLException) {
-        throw ExposedSQLException(cause, contexts, transaction)
+        executePrepared(statement, transaction, contexts).also { executed = true }
     } finally {
         if (!executed) statement.closeQuietly()
     }
@@ -192,6 +177,34 @@ internal fun <T, S : Statement<T>> BlockingExecutable<T, S>.executeIn(
         cleanupAfterExecution(transaction, statement, result, closeImmediately, interceptorsCompleted)
     }
     return result to contexts
+}
+
+private fun <T, S : Statement<T>> BlockingExecutable<T, S>.executePrepared(
+    statement: JdbcPreparedStatementApi,
+    transaction: JdbcTransaction,
+    contexts: List<StatementContext>
+): T? {
+    try {
+        statement.timeout = transaction.queryTimeout
+    } catch (e: SQLException) {
+        throw ExposedSQLException(e, contexts, transaction)
+    }
+    contexts.forEach { context ->
+        statement.fillParameters(context.args)
+        // REVIEW
+        if (contexts.size > 1 || isAlwaysBatch) statement.addBatch()
+    }
+    if (!transaction.db.supportsMultipleResultSets) {
+        transaction.closeExecutedStatements()
+    }
+
+    transaction.currentStatement = statement
+    transaction.interceptors.forEach { it.afterStatementPrepared(transaction, statement) }
+    return try {
+        statement.executeInternal(transaction)
+    } catch (cause: SQLException) {
+        throw ExposedSQLException(cause, contexts, transaction)
+    }
 }
 
 private fun BlockingExecutable<*, *>.closesStatementAfterExecution(): Boolean = when (this) {

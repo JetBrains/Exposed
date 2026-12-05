@@ -342,4 +342,28 @@ class StatementReleaseTests : DatabaseTestsBase() {
             assertTrue(customStatement.isClosed, "custom BlockingExecutable statement closed on transaction cleanup")
         }
     }
+
+    @Test
+    fun testStatementClosedWhenAfterStatementPreparedThrows() {
+        withTables(Items) {
+            var prepared: PreparedStatement? = null
+            val failingInterceptor = object : StatementInterceptor {
+                override fun afterStatementPrepared(transaction: Transaction, preparedStatement: PreparedStatementApi) {
+                    prepared = (preparedStatement as JdbcPreparedStatementImpl).statement
+                    error("prepare hook failure")
+                }
+            }
+            registerInterceptor(failingInterceptor)
+            try {
+                val error = assertFailsWith<IllegalStateException> {
+                    Items.selectAll().toList()
+                }
+                assertEquals("prepare hook failure", error.message)
+                assertNotNull(prepared)
+                assertTrue(prepared.isClosed, "statement closed when afterStatementPrepared throws")
+            } finally {
+                unregisterInterceptor(failingInterceptor)
+            }
+        }
+    }
 }
