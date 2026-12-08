@@ -131,8 +131,8 @@ abstract class AbstractQuery<T : AbstractQuery<T>>(
      * @param position The [CommentPosition] in the query that should be assigned a new value.
      * @param content The content of the comment that should be set. If left `null`, any comment at the specified
      * [position] will be removed.
-     * @throws IllegalArgumentException If [content] contains a `/*` or `*/` sequence, starts with `!`, or ends
-     * with `/`, as such content would escape or unbalance the block comment wrapper in the rendered SQL.
+     * @throws IllegalArgumentException If [content] contains a `/*` or `*/` sequence, as such content would
+     * break out of the block comment wrapper in the rendered SQL.
      * @sample org.jetbrains.exposed.v1.tests.shared.dml.SelectTests.testSelectWithComment
      */
     fun adjustComments(position: CommentPosition, content: String? = null): T = apply {
@@ -191,10 +191,14 @@ abstract class AbstractQuery<T : AbstractQuery<T>>(
      * `/*FORCE_MASTER*/` for some cloud databases to force the statement to run in the master database
      * or using optimizer hints.
      *
+     * The content is padded with spaces inside the block comment so that dialect-specific executable-comment
+     * prefixes cannot attach to the opening delimiter. A leading `+` is kept directly after the opening delimiter
+     * so that optimizer hints keep working.
+     *
      * @throws IllegalStateException If a comment has already been appended at the specified [position]. An existing
      * comment can be removed or altered by [adjustComments].
-     * @throws IllegalArgumentException If [content] contains a `/*` or `*/` sequence, starts with `!`, or ends
-     * with `/`, as such content would escape or unbalance the block comment wrapper in the rendered SQL.
+     * @throws IllegalArgumentException If [content] contains a `/*` or `*/` sequence, as such content would
+     * break out of the block comment wrapper in the rendered SQL.
      * @sample org.jetbrains.exposed.v1.tests.shared.dml.SelectTests.testSelectWithComment
      */
     fun comment(content: String, position: CommentPosition = CommentPosition.FRONT): T {
@@ -207,11 +211,16 @@ abstract class AbstractQuery<T : AbstractQuery<T>>(
     }
 
     private fun validateCommentContent(content: String) {
-        require(!content.contains("/*") && !content.contains("*/") && !content.startsWith("!") && !content.endsWith("/")) {
-            "SQL comment content must not contain '/*' or '*/', start with '!', or end with '/', " +
-                "as such content escapes or unbalances the block comment wrapper: \"$content\""
+        require(!content.contains("/*") && !content.contains("*/")) {
+            "SQL comment content cannot contain '/*' or '*/' as these sequences break out of the block comment wrapper: \"$content\""
         }
     }
+
+    /** Wraps [content] in a block comment for rendering. The content is padded with spaces so that dialect-specific
+     *  executable-comment prefixes cannot attach to the opening delimiter, and so that the content cannot join the
+     *  closing delimiter. A leading `+` is kept directly after the opening delimiter so that optimizer hints keep
+     *  working. */
+    private fun blockComment(content: String): String = if (content.startsWith("+")) "/*$content*/" else "/* $content */"
 
     override fun prepareSQL(transaction: Transaction, prepared: Boolean) = prepareSQL(QueryBuilder(prepared))
 
@@ -222,14 +231,14 @@ abstract class AbstractQuery<T : AbstractQuery<T>>(
         builder {
             comments[CommentPosition.FRONT]?.let { comment ->
                 validateCommentContent(comment)
-                append("/*$comment*/ ")
+                append("${blockComment(comment)} ")
             }
 
             append("SELECT ")
 
             comments[CommentPosition.AFTER_SELECT]?.let { comment ->
                 validateCommentContent(comment)
-                append("/*$comment*/ ")
+                append("${blockComment(comment)} ")
             }
 
             if (count) {
@@ -292,7 +301,7 @@ abstract class AbstractQuery<T : AbstractQuery<T>>(
 
             comments[CommentPosition.BACK]?.let { comment ->
                 validateCommentContent(comment)
-                append(" /*$comment*/")
+                append(" ${blockComment(comment)}")
             }
         }
         return builder.toString()

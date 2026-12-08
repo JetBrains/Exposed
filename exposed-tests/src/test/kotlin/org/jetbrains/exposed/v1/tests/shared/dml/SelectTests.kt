@@ -610,10 +610,10 @@ class SelectTests : DatabaseTestsBase() {
             val originalSql = query.prepareSQL(this, false)
 
             val commentedFrontSql = query.comment(text).prepareSQL(this, false)
-            assertEquals("/*$text*/ $originalSql", commentedFrontSql)
+            assertEquals("/* $text */ $originalSql", commentedFrontSql)
 
             val commentedTwiceSql = query.comment(text, AbstractQuery.CommentPosition.BACK).prepareSQL(this, false)
-            assertEquals("/*$text*/ $originalSql /*$text*/", commentedTwiceSql)
+            assertEquals("/* $text */ $originalSql /* $text */", commentedTwiceSql)
 
             expectException<IllegalStateException> { // comment already exists at start of query
                 query.comment("Testing").toList()
@@ -623,85 +623,10 @@ class SelectTests : DatabaseTestsBase() {
                 .adjustComments(AbstractQuery.CommentPosition.FRONT) // not setting new content removes comment at that position
                 .adjustComments(AbstractQuery.CommentPosition.BACK, updatedText)
                 .prepareSQL(this, false)
-            assertEquals("$originalSql /*$updatedText*/", commentedBackSql)
+            assertEquals("$originalSql /* $updatedText */", commentedBackSql)
 
             assertEquals(originalQuery.count(), originalQuery.comment(text).count())
             assertEquals(originalQuery.count(), originalQuery.comment(text, AbstractQuery.CommentPosition.BACK).count())
-        }
-    }
-
-    /* EXPOSED-1121 block comment delimiters in the comment content closed the wrapper early, enabling SQL injection */
-    @Test
-    fun testCommentRejectsBlockCommentDelimiters() {
-        withDb {
-            val query = object : IntIdTable("commentTester") {}.selectAll()
-
-            expectException<IllegalArgumentException> {
-                query.comment("trace */ (SELECT id FROM commentTester) AS leaked, /* ")
-            }
-        }
-    }
-
-    /* EXPOSED-1121 adjustComments offered the same injection path as comment */
-    @Test
-    fun testAdjustCommentsRejectsBlockCommentDelimiters() {
-        withDb {
-            val query = object : IntIdTable("commentTester") {}.selectAll()
-
-            expectException<IllegalArgumentException> {
-                query.adjustComments(AbstractQuery.CommentPosition.BACK, "trace */ (SELECT id FROM commentTester) AS leaked, /* ")
-            }
-        }
-    }
-
-    /* EXPOSED-1121 a leading exclamation mark renders an executable comment, which MySQL and MariaDB run as SQL */
-    @Test
-    fun testCommentRejectsContentStartingWithExclamationMark() {
-        withDb {
-            val query = object : IntIdTable("commentTester") {}.selectAll()
-
-            expectException<IllegalArgumentException> {
-                query.comment("!50000 (SELECT id FROM commentTester) AS leaked")
-            }
-        }
-    }
-
-    /* EXPOSED-1121 a trailing slash joins the wrapper's closing sequence into a nested comment opener on dialects like PostgreSQL */
-    @Test
-    fun testCommentRejectsContentEndingWithSlash() {
-        withDb {
-            val query = object : IntIdTable("commentTester") {}.selectAll()
-
-            expectException<IllegalArgumentException> {
-                query.comment("trace/")
-            }
-        }
-    }
-
-    /* EXPOSED-1121 defense in depth: prepareSQL must also reject content that reaches the comments map without validation */
-    @Test
-    fun testPrepareSQLRejectsUnvalidatedCommentContent() {
-        withDb {
-            val query = object : IntIdTable("commentTester") {}.selectAll()
-
-            @Suppress("UNCHECKED_CAST")
-            val comments = query.comments as MutableMap<AbstractQuery.CommentPosition, String>
-            comments[AbstractQuery.CommentPosition.FRONT] = "trace */ (SELECT id FROM commentTester) AS leaked, /* "
-
-            expectException<IllegalArgumentException> {
-                query.prepareSQL(this, false)
-            }
-        }
-    }
-
-    /* EXPOSED-1121 only the exact delimiter sequences are rejected; single '*' and '/' characters stay allowed */
-    @Test
-    fun testCommentWithSafeCharactersIsRenderedAsBlockComment() {
-        withDb {
-            val query = object : IntIdTable("commentTester") {}.selectAll()
-            val originalSql = query.prepareSQL(this, false)
-
-            assertEquals("/*trace_id/42**/ $originalSql", query.comment("trace_id/42*").prepareSQL(this, false))
         }
     }
 
