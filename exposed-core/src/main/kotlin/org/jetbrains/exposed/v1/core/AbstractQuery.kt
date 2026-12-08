@@ -191,9 +191,7 @@ abstract class AbstractQuery<T : AbstractQuery<T>>(
      * `/*FORCE_MASTER*/` for some cloud databases to force the statement to run in the master database
      * or using optimizer hints.
      *
-     * The content is padded with spaces inside the block comment so that dialect-specific executable-comment
-     * prefixes cannot attach to the opening delimiter. A leading `+` is kept directly after the opening delimiter
-     * so that optimizer hints keep working.
+     * A leading `+` is kept directly after the opening delimiter so that optimizer hints keep working.
      *
      * @throws IllegalStateException If a comment has already been appended at the specified [position]. An existing
      * comment can be removed or altered by [adjustComments].
@@ -216,10 +214,7 @@ abstract class AbstractQuery<T : AbstractQuery<T>>(
         }
     }
 
-    /** Wraps [content] in a block comment for rendering. The content is padded with spaces so that dialect-specific
-     *  executable-comment prefixes cannot attach to the opening delimiter, and so that the content cannot join the
-     *  closing delimiter. A leading `+` is kept directly after the opening delimiter so that optimizer hints keep
-     *  working. */
+    /** Pads [content] so that executable-comment prefixes cannot attach to the opening delimiter. */
     private fun blockComment(content: String): String = if (content.startsWith("+")) "/*$content*/" else "/* $content */"
 
     override fun prepareSQL(transaction: Transaction, prepared: Boolean) = prepareSQL(QueryBuilder(prepared))
