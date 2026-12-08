@@ -132,6 +132,67 @@ fetched or updated from the corresponding column when accessed.
 ```
 {src="exposed-dao/src/main/kotlin/org/example/entities/StarWarsFilmEntity.kt" include-lines="10-13"}
 
+### Lazy fields
+
+<primary-label ref="jdbc"/>
+
+By default, all entity properties are loaded immediately when an entity is retrieved from the database.
+However, for large columns like BLOB or TEXT fields, or for rarely accessed data, this behavior can negatively
+impact performance and memory usage.
+
+Exposed provides the
+[`.lazy()`](https://jetbrains.github.io/Exposed/api/exposed-dao/org.jetbrains.exposed.v1.dao/-entity/lazy.html)
+modifier, which allows you to mark columns as lazy-loaded. Lazy fields are:
+
+* Excluded from the default entity query.
+* Loaded on-demand when first accessed.
+* Cached after the first access to avoid redundant queries.
+
+#### Defining lazy fields
+
+To mark a property as lazy, apply the `.lazy()` modifier to the column delegation:
+
+```kotlin
+object Articles : IntIdTable("articles") {
+    val title = varchar("title", 200)
+    val summary = text("summary")
+    val content = text("content")               // Large TEXT field
+    val rawData = blob("raw_data").nullable()   // Large BLOB field
+}
+
+class Article(id: EntityID<Int>) : IntEntity(id) {
+    companion object : IntEntityClass<Article>(Articles)
+
+    var title by Articles.title
+    var summary by Articles.summary
+    var content by Articles.content.lazy()      // Lazy field
+    var rawData by Articles.rawData.lazy()      // Lazy field
+}
+```
+
+#### How lazy fields work
+
+When you retrieve an entity, Exposed automatically excludes lazy fields from the initial query:
+
+```kotlin
+transaction {
+    // Query: SELECT id, title, summary FROM articles WHERE id = 1
+    // (content and rawData are NOT included)
+    val article = Article.findById(1)!!
+
+    // Access non-lazy fields - no additional query
+    println(article.title)
+    println(article.summary)
+
+    // First access to a lazy field triggers a query
+    // Query: SELECT content FROM articles WHERE id = 1
+    println(article.content)
+
+    // Second access uses the cached value - no query
+    println(article.content)
+}
+```
+
 Once the entity class is defined, instances of this class allow you to manipulate individual records from the corresponding
 table. For example, by [creating a new record](dao-crud-operations.md#create),
 [retrieving a row based on its primary key](dao-crud-operations.md#read), [updating values](dao-crud-operations.md#update),
