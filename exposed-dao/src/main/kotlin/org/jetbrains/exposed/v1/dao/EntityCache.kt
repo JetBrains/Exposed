@@ -9,11 +9,13 @@ import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.core.exposedLogger
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.transactions.withThreadLocalTransaction
 import org.jetbrains.exposed.v1.jdbc.LazySizedCollection
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.SizedIterable
 import org.jetbrains.exposed.v1.jdbc.batchInsert
+import org.jetbrains.exposed.v1.jdbc.selectAll
 import java.util.*
 
 private val entityCacheKey = Key<EntityCache>()
@@ -348,7 +350,7 @@ class EntityCache(private val transaction: Transaction) {
             val updateBeforeInsert = SchemaUtils.sortTablesByReferences(insertedTables).filterIsInstance<IdTable<*>>()
             updateBeforeInsert.forEach(::updateEntities)
 
-            SchemaUtils.sortTablesByReferences(tables).filterIsInstance<IdTable<*>>().forEach(::flushInserts)
+            SchemaUtils.sortTablesByReferences(tables).filterIsInstance<IdTable<*>>().forEach { flushInserts(it) }
 
             val updateTheRestTables = tables - updateBeforeInsert.toSet()
             for (t in updateTheRestTables) {
@@ -410,14 +412,18 @@ class EntityCache(private val transaction: Transaction) {
     }
 
     @Suppress("TooGenericExceptionCaught")
-    internal fun flushInserts(table: IdTable<*>) {
+    internal fun <ID : Any> flushInserts(table: IdTable<ID>) {
         var entitiesToInsert = inserts.remove(table)?.toList().orEmpty()
 
         while (entitiesToInsert.isNotEmpty()) {
             val (currentBatch, nextBatch) = partitionEntitiesForInsert(entitiesToInsert, table)
             entitiesToInsert = nextBatch
 
-            val ids = try {
+            // The snapshot must be taken before the batchInsert lambda reads the live dirty maps, so that
+            // drivers returning only generated columns can still get the client-set values back.
+            val stagedSnapshots = currentBatch.map { LinkedHashMap(dirtyValues(it)) }
+
+            val genRows = try {
                 executeAsPartOfEntityLifecycle {
                     table.batchInsert(currentBatch) { entry ->
                         for ((c, v) in dirtyValues(entry)) {
@@ -438,23 +444,51 @@ class EntityCache(private val transaction: Transaction) {
                 throw cause
             }
 
-            for ((entry, genValues) in currentBatch.zip(ids)) {
-                if (entry.id._value == null) {
-                    val id = genValues[table.id]
-                    entry.id._value = id._value
-                    entry.writeIdColumnValue(entry.klass.table, id)
-                }
-                val values = staged.acquire(entry, transaction)
-                genValues.fieldIndex.keys.forEach { key ->
-                    values.dirty[key as Column<Any?>] = genValues[key]
-                }
-                entry.storeWrittenValues()
-                store(entry)
-                transaction.registerChange(entry.klass, entry.id, EntityChangeType.Created)
-                pendingInitializationLambdas[entry]?.forEach { it(entry) }
+            val incompleteIds = currentBatch.mapIndexedNotNull { idx, entity ->
+                val complete = adoptGeneratedValues(entity, genRows[idx], stagedSnapshots[idx], table)
+                (entity.id as EntityID<ID>).takeIf { !complete }
+            }
+
+            // Whatever the driver did not return -- a database-side default, for one -- has to be read back.
+            // The ids are known by now, so that is one query for the batch rather than one per row.
+            val rereadRows = if (incompleteIds.isEmpty()) {
+                emptyMap()
+            } else {
+                table.selectAll().where { table.id inList incompleteIds }.toList().associateBy { it[table.id] }
+            }
+
+            currentBatch.forEachIndexed { idx, entity ->
+                val values = staged.acquire(entity, transaction)
+                values.dirty.clear()
+                values.stageRow(rereadRows[entity.id] ?: genRows[idx])
+                // A lazy column never reaches readValues; its next access re-reads it from the database.
+                LazyEntityField.lazyColumns[table]?.forEach { values.flushed.remove(it as Column<Any?>) }
+                store(entity)
+                transaction.registerChange(entity.klass, entity.id, EntityChangeType.Created)
+                pendingInitializationLambdas[entity]?.forEach { it(entity) }
             }
         }
         transaction.alertSubscribers()
+    }
+
+    private fun <ID : Any> adoptGeneratedValues(
+        entity: Entity<*>,
+        resultRow: ResultRow,
+        stagedSnapshot: Map<Column<Any?>, Any?>,
+        table: IdTable<ID>
+    ): Boolean {
+        val entityId = entity.id as EntityID<ID>
+        val generatedId = resultRow[table.id]
+        if (entityId._value == null) {
+            entityId._value = generatedId.value
+            entity.writeIdColumnValue(entity.klass.table, generatedId)
+        }
+
+        for ((column, value) in unwrapColumnValues(stagedSnapshot)) {
+            if (!resultRow.hasValue(column)) resultRow[column] = value
+        }
+
+        return table.columns.all { resultRow.hasValue(it) }
     }
 
     private fun partitionEntitiesForInsert(entities: List<Entity<*>>, table: IdTable<*>): Pair<List<Entity<*>>, List<Entity<*>>> {
