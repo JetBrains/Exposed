@@ -2,15 +2,20 @@ package org.jetbrains.exposed.v1.tests.shared.entities
 
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
+import org.jetbrains.exposed.v1.core.dao.id.java.UUIDTable
 import org.jetbrains.exposed.v1.dao.IntEntity
 import org.jetbrains.exposed.v1.dao.IntEntityClass
 import org.jetbrains.exposed.v1.dao.flushCache
+import org.jetbrains.exposed.v1.dao.java.UUIDEntity
+import org.jetbrains.exposed.v1.dao.java.UUIDEntityClass
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.inTopLevelTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
+import org.jetbrains.exposed.v1.tests.MISSING_R2DBC_TEST
 import org.junit.jupiter.api.Test
+import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
@@ -38,6 +43,11 @@ class NestedTransactionEntityCacheTests : DatabaseTestsBase() {
         val name = varchar("name", 255)
     }
 
+    object Tagged : UUIDTable("nested_cache_tagged") {
+        val name = varchar("name", 255)
+        val note = varchar("note", 255)
+    }
+
     class Owner(id: EntityID<Int>) : IntEntity(id) {
         companion object : IntEntityClass<Owner>(Owners)
 
@@ -50,6 +60,13 @@ class NestedTransactionEntityCacheTests : DatabaseTestsBase() {
 
         var owner by Owner referencedOn Pets.owner
         var name by Pets.name
+    }
+
+    class Tag(id: EntityID<UUID>) : UUIDEntity(id) {
+        companion object : UUIDEntityClass<Tag>(Tagged)
+
+        var name by Tagged.name
+        var note by Tagged.note
     }
 
     private fun <T> newTransaction(statement: JdbcTransaction.() -> T) =
@@ -171,6 +188,48 @@ class NestedTransactionEntityCacheTests : DatabaseTestsBase() {
             flushCache()
             assertEquals(listOf("name0"), Items.selectAll().map { it[Items.name] })
             assertEquals("name0", assertNotNull(Item.findById(item.id)).name)
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag(MISSING_R2DBC_TEST)
+    fun testNestedCommitKeepsWriteToExplicitIdInsertItForcedOut() {
+        withTables(Tagged, configure = { useNestedTransactions = true }) {
+            val tag = Tag.new {
+                name = "name0"
+                note = "note0"
+            }
+            // No flush: the insert is still queued, with the id the client already knows.
+
+            transaction {
+                tag.note = "note2"
+                assertEquals("note2", Tagged.selectAll().single()[Tagged.note])
+            }
+
+            assertEquals("note2", tag.note)
+            assertEquals("note2", Tagged.selectAll().single()[Tagged.note])
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag(MISSING_R2DBC_TEST)
+    fun testNestedRollbackKeepsExplicitIdInsertItForcedOut() {
+        withTables(Tagged, configure = { useNestedTransactions = true }) {
+            val tag = Tag.new {
+                name = "name0"
+                note = "note0"
+            }
+
+            runCatching {
+                transaction {
+                    tag.note = "note2"
+                    assertEquals("note2", Tagged.selectAll().single()[Tagged.note])
+                    throw Boom()
+                }
+            }
+
+            assertEquals("note0", tag.note)
+            assertEquals("note0", Tagged.selectAll().single()[Tagged.note])
         }
     }
 

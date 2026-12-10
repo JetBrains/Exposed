@@ -135,16 +135,18 @@ abstract class EntityClass<ID : Any, out T : Entity<ID>>(
             return
         }
 
-        val entityAlreadyFlushed = o.id._value != null
-        if (!entityAlreadyFlushed) {
-            // If id is empty the entity cannot be looked up in the database.
-            // But writing to it is still legitimate while it is initializing or its insert is scheduled
-            val cache = warmCache()
-            if (cache.isEntityInInitializationState(o) || o.isNewEntity(cache)) return
-            if (!cache.isScheduledForInsert(o)) throw EntityNotFoundException(o.id, this)
-            // The insert belongs to an enclosing transaction. Send it now, so that this write is an update this
-            // transaction owns, and which a rollback of this transaction alone can drop.
+        val cache = warmCache()
+        // If id is empty the entity cannot be looked up in the database.
+        // But writing to it is still legitimate while it is initializing or its insert is scheduled here.
+        if (cache.isEntityInInitializationState(o) || o.isNewEntity(cache)) return
+        if (cache.isScheduledForInsert(o)) {
+            // The insert is scheduled by an enclosing transaction, whether or not the id was assigned by the
+            // client. Send it now, so that this write is an update this transaction owns, and which a rollback
+            // of this transaction alone can drop.
+            cache.flushInsertsThroughChain(table)
             o.id.value
+        } else if (o.id._value == null) {
+            throw EntityNotFoundException(o.id, this)
         }
 
         val currentEntityInCache = testCache(o.id)
