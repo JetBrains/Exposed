@@ -1,6 +1,7 @@
 package org.jetbrains.exposed.v1.dao
 
 import org.jetbrains.exposed.v1.core.AbstractQuery
+import org.jetbrains.exposed.v1.core.InternalApi
 import org.jetbrains.exposed.v1.core.Key
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
@@ -8,6 +9,7 @@ import org.jetbrains.exposed.v1.core.statements.*
 import org.jetbrains.exposed.v1.core.statements.api.PreparedStatementApi
 import org.jetbrains.exposed.v1.core.targetTables
 import org.jetbrains.exposed.v1.core.transactions.transactionScope
+import org.jetbrains.exposed.v1.core.transactions.withThreadLocalTransaction
 
 private var isExecutedWithinEntityLifecycle by transactionScope { false }
 
@@ -45,7 +47,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
             }
 
             is DeleteStatement -> {
-                transaction.flushCache()
+                transaction.flushChain()
                 transaction.entityCache.removeTablesReferrers(statement.targetsSet.targetTables(), false)
                 if (!isExecutedWithinEntityLifecycle) {
                     statement.targets.filterIsInstance<IdTable<*>>().forEach {
@@ -55,7 +57,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
             }
 
             is UpsertStatement<*>, is BatchUpsertStatement -> {
-                transaction.flushCache()
+                transaction.flushChain()
                 transaction.entityCache.removeTablesReferrers(statement.targets, true)
                 if (!isExecutedWithinEntityLifecycle) {
                     statement.targets.filterIsInstance<IdTable<*>>().forEach {
@@ -65,7 +67,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
             }
 
             is InsertStatement<*> -> {
-                transaction.flushCache()
+                transaction.flushChain()
                 transaction.entityCache.removeTablesReferrers(listOf(statement.table), true)
             }
 
@@ -73,7 +75,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
             }
 
             is UpdateStatement -> {
-                transaction.flushCache()
+                transaction.flushChain()
                 transaction.entityCache.removeTablesReferrers(statement.targetsSet.targetTables(), false)
                 if (!isExecutedWithinEntityLifecycle) {
                     statement.targets.filterIsInstance<IdTable<*>>().forEach {
@@ -83,7 +85,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
             }
 
             else -> {
-                if (statement.type.group == StatementGroup.DDL) transaction.flushCache()
+                if (statement.type.group == StatementGroup.DDL) transaction.flushChain()
             }
         }
     }
@@ -101,36 +103,20 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
         EntityCache.invalidateGlobalCaches(created + createdByHooks)
     }
 
+    override fun afterCommit(transaction: Transaction) {
+        transaction.entityCache.promoteUncommittedState()
+    }
+
     override fun beforeRollback(transaction: Transaction) {
         val entityCache = transaction.entityCache
         entityCache.clearReferrersCache()
 
-        // Clear writeValues and readValues for all entities before clearing the cache to prevent
-        // stale data from being carried over into a new transaction. Ideally, at this stage,
-        // values from writeValues should not have been transferred to readValues yet, but we clear
-        // both for reliability to ensure complete cleanup.
-        //
-        // For ImmutableCachedEntityClass entities, we preserve _readValues to avoid refetches because these
-        // entities are immutable and their values don't change and use a cross-transaction cache that
-        // persists across rollbacks
-        entityCache.data.values.forEach { entityMap ->
-            entityMap.values.forEach { entity ->
-                entity.writeValues.clear()
-                if (entity.klass !is ImmutableCachedEntityClass<*, *>) {
-                    entity._readValues = null
-                }
-            }
-        }
-        entityCache.updates.values.forEach { entitySet ->
-            entitySet.forEach { entity ->
-                entity.writeValues.clear()
-                if (entity.klass !is ImmutableCachedEntityClass<*, *>) {
-                    entity._readValues = null
-                }
-            }
+        entityCache.discardUncommittedState()
+
+        if (transaction.outerTransaction == null) {
+            entityCache.dropCommittedSnapshots()
         }
 
-        entityCache.data.clear()
         entityCache.inserts.clear()
         entityCache.updates.clear()
     }
@@ -138,6 +124,28 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
     private fun Transaction.flushEntities(query: AbstractQuery<*>) {
         // Flush data before executing query or results may be unpredictable
         val tables = query.targets.filterIsInstance(IdTable::class.java).toSet()
-        entityCache.flush(tables)
+        flushChain(tables)
     }
+}
+
+private fun EntityCache.dropCommittedSnapshots() {
+    data.values.flatMap { it.values }
+        .filter { it.klass !is ImmutableCachedEntityClass<*, *> }
+        .forEach { it._readValues = null }
+    data.clear()
+}
+
+private fun Transaction.flushChain(tables: Iterable<IdTable<*>>? = null) {
+    for (scope in generateSequence(this) { it.outerTransaction }.toList().asReversed()) {
+        if (scope === this) {
+            scope.flushScope(tables)
+        } else {
+            @OptIn(InternalApi::class)
+            withThreadLocalTransaction(scope) { scope.flushScope(tables) }
+        }
+    }
+}
+
+private fun Transaction.flushScope(tables: Iterable<IdTable<*>>?) {
+    if (tables == null) entityCache.flush() else entityCache.flush(tables)
 }

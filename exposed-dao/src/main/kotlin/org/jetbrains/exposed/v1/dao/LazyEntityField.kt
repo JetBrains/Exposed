@@ -33,10 +33,12 @@ class LazyEntityField<T>(
      * Gets the value of this lazy field for the given entity.
      *
      * On first access:
-     * 1. Checks for an active transaction.
-     * 2. Flushes the entity if it has pending writes.
-     * 3. Loads the lazy column value from the database.
-     * 4. Caches the lazy column value for subsequent accesses.
+     * 1. Checks for a value the current transaction has staged for the column.
+     * 2. Checks the cached lazy field value.
+     * 3. Checks for an active transaction.
+     * 4. Flushes the entity if it has pending writes.
+     * 5. Loads the lazy column value from the database.
+     * 6. Caches the lazy column value for subsequent accesses.
      *
      * @throws LazyColumnAccessOutsideTransactionException if accessed outside a transaction
      * @throws EntityNotFoundException if the entity no longer exists in the database
@@ -44,8 +46,10 @@ class LazyEntityField<T>(
     operator fun <ID : Any> getValue(entity: Entity<ID>, property: KProperty<*>): T {
         @Suppress("UNCHECKED_CAST")
         @OptIn(InternalApi::class)
-        if ((column as Column<Any?>) in entity.writeValues) {
-            return entity.writeValues[column as Column<Any?>] as T
+        val staged = entity.stagedValueOrNone(column as Column<Any?>)
+        if (staged !== NoStagedValue) {
+            @Suppress("UNCHECKED_CAST")
+            return staged as T
         }
 
         @OptIn(InternalApi::class)
@@ -60,7 +64,7 @@ class LazyEntityField<T>(
         }
 
         // Flush entity if it has pending writes, to ensure it exists in database
-        if (entity.writeValues.isNotEmpty()) {
+        if (entity.hasUnissuedWrites()) {
             entity.flush()
         }
 
