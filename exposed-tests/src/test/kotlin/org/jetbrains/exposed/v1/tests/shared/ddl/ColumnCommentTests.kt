@@ -91,6 +91,47 @@ class ColumnCommentTests : DatabaseTestsBase() {
         }
     }
 
+    /* EXPOSED-1120 */
+    @Test
+    fun testColumnCommentWithBackslashAndQuote() {
+        val testTable = object : Table("table_with_backslash_comment") {
+            val id = integer("id").comment("User's primary \\d ID")
+            override val primaryKey = PrimaryKey(id)
+        }
+
+        withTables(testTable) {
+            val ddl = testTable.ddl
+
+            when (currentDialectTest) {
+                is PostgreSQLDialect -> {
+                    assertTrue(ddl.any { it == "COMMENT ON COLUMN table_with_backslash_comment.id IS 'User''s primary \\d ID'" })
+                }
+                is MysqlDialect -> {
+                    // a backslash must also be doubled, otherwise it escapes the following doubled quote
+                    assertTrue(ddl.any { it.contains("id INT") && it.contains("COMMENT 'User''s primary \\\\d ID'") })
+                }
+                is OracleDialect -> {
+                    assertTrue(ddl.any { it == "COMMENT ON COLUMN TABLE_WITH_BACKSLASH_COMMENT.ID IS 'User''s primary \\d ID'" })
+                }
+                is H2Dialect -> {
+                    val h2Dialect = currentDialectTest as H2Dialect
+                    if (h2Dialect.h2Mode == H2Dialect.H2CompatibilityMode.MySQL ||
+                        h2Dialect.h2Mode == H2Dialect.H2CompatibilityMode.MariaDB
+                    ) {
+                        // H2 in MySQL mode uses uppercase names and INT type, and does not treat a backslash as an escape
+                        assertTrue(
+                            ddl.any { it.contains("ID INT", ignoreCase = true) && it.contains("COMMENT 'User''s primary \\d ID'") }
+                        )
+                    }
+                }
+                else -> {
+                    // Check for actual COMMENT SQL syntax, not just the word "comment" in table/column names
+                    assertTrue(ddl.none { it.contains("COMMENT ON", ignoreCase = true) || it.contains("COMMENT '") || it.contains("COMMENT='") })
+                }
+            }
+        }
+    }
+
     @Test
     fun testColumnCommentMethodChaining() {
         val testTable = object : Table("test_method_chaining") {
