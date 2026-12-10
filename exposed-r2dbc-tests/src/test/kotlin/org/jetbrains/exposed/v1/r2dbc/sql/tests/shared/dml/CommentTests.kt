@@ -108,10 +108,24 @@ class CommentTests : R2dbcDatabaseTestsBase() {
             val originalSql = tester.selectAll().prepareSQL(this, false)
             val hint = "+ MAX_EXECUTION_TIME(1000) "
 
-            assertEquals("/*$hint*/ $originalSql", tester.selectAll().comment(hint).prepareSQL(this, false))
+            assertEquals("/*$hint */ $originalSql", tester.selectAll().comment(hint).prepareSQL(this, false))
             assertEquals(
-                "/*$hint*/ $originalSql",
+                "/*$hint */ $originalSql",
                 tester.selectAll().adjustComments(AbstractQuery.CommentPosition.FRONT, hint).prepareSQL(this, false)
+            )
+        }
+    }
+
+    /* EXPOSED-1121 a trailing '/' must not combine with the closing delimiter even in the hint branch */
+    @Test
+    fun testCommentWithHintPrefixAndTrailingSlashIsRenderedClosed() {
+        withDb {
+            val tester = object : IntIdTable("commentTester") {}
+            val originalSql = tester.selectAll().prepareSQL(this, false)
+
+            assertEquals(
+                "/*+ hint/ */ $originalSql",
+                tester.selectAll().comment("+ hint/").prepareSQL(this, false)
             )
         }
     }

@@ -215,7 +215,7 @@ abstract class AbstractQuery<T : AbstractQuery<T>>(
     }
 
     /** Pads [content] so that executable-comment prefixes cannot attach to the opening delimiter. */
-    private fun blockComment(content: String): String = if (content.startsWith("+")) "/*$content*/" else "/* $content */"
+    private fun blockComment(content: String): String = if (content.startsWith("+")) "/*$content */" else "/* $content */"
 
     override fun prepareSQL(transaction: Transaction, prepared: Boolean) = prepareSQL(QueryBuilder(prepared))
 
