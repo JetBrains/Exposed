@@ -174,6 +174,51 @@ class ConditionsTests : DatabaseTestsBase() {
         }
     }
 
+    /* EXPOSED-635 comparing aliased and original EntityID columns with greater gave a New inference error */
+    @Test
+    fun testComparisonOfAliasedEntityIDColumns() {
+        val errors = object : IntIdTable("errors") {
+            val contractId = integer("contractId")
+            val message = varchar("name", length = 50)
+            val resolved = bool("resolved")
+        }
+
+        withTables(errors) {
+            errors.insert {
+                it[contractId] = 1
+                it[message] = "first"
+                it[resolved] = false
+            }
+            errors.insert {
+                it[contractId] = 1
+                it[message] = "second"
+                it[resolved] = false
+            }
+            errors.insert {
+                it[contractId] = 2
+                it[message] = "third"
+                it[resolved] = false
+            }
+
+            val errorsTable = errors.alias("errorsTable")
+            val largerIdWithError = errorsTable
+                .select(errorsTable[errors.id])
+                .where {
+                    (errors.resolved eq false) and
+                        (errors.contractId eq errorsTable[errors.contractId]) and
+                        (errorsTable[errors.id] greater errors.id)
+                }
+
+            // unresolved errors with no later unresolved error for the same contract
+            assertEqualLists(
+                listOf("second", "third"),
+                errors.selectAll()
+                    .where { (errors.resolved eq false) and notExists(largerIdWithError) }
+                    .map { it[errors.message] }
+            )
+        }
+    }
+
     // https://github.com/JetBrains/Exposed/issues/581
     @Test
     fun sameColumnUsedInSliceMultipleTimes() {
