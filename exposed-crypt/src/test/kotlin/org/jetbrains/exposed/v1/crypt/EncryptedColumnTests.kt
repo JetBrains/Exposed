@@ -28,10 +28,13 @@ class EncryptedColumnTests : DatabaseTestsBase() {
             assertEquals(
                 encryptor.maxColLength(str.toByteArray().size),
                 encryptor.encrypt(str).toByteArray().size,
-                "Failed to calculate length of $algorithm's output."
+                "Failed to calculate length of $algorithm's output for a ${str.toByteArray().size}-byte input."
             )
 
-        val testStrings = arrayOf("1", "2".repeat(10), "3".repeat(31), "4".repeat(1001), "5".repeat(5391))
+        val unalignedStrings = arrayOf("1", "2".repeat(10), "3".repeat(31), "4".repeat(1001), "5".repeat(5391))
+        // Lengths that are a multiple of the cipher block size, which padding extends by a full block
+        val blockAlignedStrings = arrayOf("", "6".repeat(8), "7".repeat(16), "8".repeat(64))
+        val testStrings = unalignedStrings + blockAlignedStrings
 
         for ((algorithm, encryptor) in allEncryptors()) {
             for (testStr in testStrings) {
