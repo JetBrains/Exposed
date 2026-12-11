@@ -1,3 +1,20 @@
+# 1.6.2
+
+Bug fixes:
+* fix: EXPOSED-1120 Escape backslashes in MySQL/MariaDB string literals by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3004
+* fix: EXPOSED-1121 Reject block comment delimiters in query comment content by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3040
+* fix: EXPOSED-1124 Render binary values as hex literals in displayed SQL by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3043
+
+Documentation:
+* docs: fix: Writerside errors by @vnikolova in https://github.com/JetBrains/Exposed/pull/3001
+
+Infrastructure:
+* build: Run GitHub workflows on pull requests targeting develop/* and release/* branches by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3012
+* ci: Add per-commit cherry-pick sync from main to the develop line by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3015
+* ci: Publish API docs to exposed-api-docs on each release by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3028
+* ci: Open sync PRs with a GitHub App token instead of GITHUB_TOKEN by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3030
+* ci: Stop word-splitting changed-file names in detekt by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3034
+
 # 1.6.1
 
 Bug fixes:
