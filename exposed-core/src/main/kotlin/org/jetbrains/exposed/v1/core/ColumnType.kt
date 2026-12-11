@@ -1060,7 +1060,10 @@ open class BasicBinaryColumnType : ColumnType<ByteArray>() {
         else -> unexpectedValue("ByteArray", value)
     }
 
-    override fun nonNullValueToString(value: ByteArray): String = value.toString(Charsets.UTF_8)
+    /**
+     * Renders the value as a dialect-specific hex literal, so that raw bytes never appear in rendered SQL text.
+     */
+    override fun nonNullValueToString(value: ByteArray): String = BlobColumnType().nonNullValueToString(ExposedBlob(value))
 }
 
 /**
