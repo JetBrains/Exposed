@@ -55,8 +55,45 @@ class BinaryColumnTypeTests : DatabaseTestsBase() {
         override val primaryKey = PrimaryKey(id)
     }
 
+    private object LengthParameterizedBinaryRenderingTable : Table("binary_length_rendering_test") {
+        val id = integer("id")
+        val data = binary("data", 255)
+
+        override val primaryKey = PrimaryKey(id)
+    }
+
     @Test
     fun testBinaryValueIsNotRenderedAsRawTextInDisplayedSQL() {
+        // binary() without a length is not supported by Oracle, SQL Server, MySQL, and MariaDB,
+        // nor by the Oracle and SQL Server H2 compatibility modes, so the test is skipped there.
+        assertBinaryValuesAreRenderedAsHexLiterals(
+            BinaryRenderingTable,
+            excludeSettings = TestDB.ALL_MYSQL_MARIADB + TestDB.ALL_ORACLE_LIKE + TestDB.ALL_SQLSERVER_LIKE
+        ) { value ->
+            BinaryRenderingTable.insert {
+                it[id] = 1
+                it[data] = value
+            }
+        }
+    }
+
+    @Test
+    fun testLengthParameterizedBinaryValueIsNotRenderedAsRawTextInDisplayedSQL() {
+        // binary(length) is supported by every dialect, so this also covers the rendering on
+        // MySQL, MariaDB, Oracle, and SQL Server, where the lengthless form cannot be created.
+        assertBinaryValuesAreRenderedAsHexLiterals(LengthParameterizedBinaryRenderingTable) { value ->
+            LengthParameterizedBinaryRenderingTable.insert {
+                it[id] = 1
+                it[data] = value
+            }
+        }
+    }
+
+    private fun assertBinaryValuesAreRenderedAsHexLiterals(
+        table: Table,
+        excludeSettings: Set<TestDB> = emptySet(),
+        insertBinaryValue: (ByteArray) -> Unit
+    ) {
         val forgedValue = "payload\nFAKE_LOG_LINE_MARKER insert into audit values(1)".toByteArray()
         val expectedHex = forgedValue.joinToString(separator = "") { eachByte -> "%02x".format(eachByte) }
 
@@ -68,23 +105,15 @@ class BinaryColumnTypeTests : DatabaseTestsBase() {
             }
         }
 
-        // binary() without a length is not supported by Oracle, SQL Server, MySQL, and MariaDB,
-        // nor by the Oracle and SQL Server H2 compatibility modes, so the test is skipped there.
-        withTables(
-            excludeSettings = TestDB.ALL_MYSQL_MARIADB + TestDB.ALL_ORACLE_LIKE + TestDB.ALL_SQLSERVER_LIKE,
-            BinaryRenderingTable
-        ) {
+        withTables(excludeSettings = excludeSettings, table) {
             registerInterceptor(capture)
 
-            BinaryRenderingTable.insert {
-                it[id] = 1
-                it[data] = forgedValue
-            }
+            insertBinaryValue(forgedValue)
 
             unregisterInterceptor(capture)
         }
 
-        val inserts = capture.renderedStatements.filter { it.contains("binary_rendering_test", ignoreCase = true) }
+        val inserts = capture.renderedStatements.filter { it.contains(table.tableName, ignoreCase = true) }
         assertTrue(inserts.isNotEmpty(), "the insert statement was not captured")
 
         inserts.forEach { rendered ->
