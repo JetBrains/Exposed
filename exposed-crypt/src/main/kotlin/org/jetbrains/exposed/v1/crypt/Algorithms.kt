@@ -17,7 +17,13 @@ import kotlin.math.ceil
 object Algorithms {
     @Suppress("MagicNumber")
     private fun base64EncodedLength(byteSize: Int): Int = ceil(byteSize.toDouble() / 3).toInt() * 4
-    private fun paddingLen(len: Int, blockSize: Int): Int = if (len % blockSize == 0) 0 else blockSize - len % blockSize
+
+    /**
+     * Returns the number of bytes that PKCS5/PKCS7 padding adds to an input of [len] bytes. This is always between 1 and
+     * [blockSize], so an input length that is already a multiple of [blockSize] gains a full block.
+     */
+    private fun pkcs5PaddingLen(len: Int, blockSize: Int): Int = blockSize - len % blockSize
+
     private val base64Decoder = Base64.getDecoder()
     private val base64Encoder = Base64.getEncoder()
 
@@ -57,8 +63,7 @@ object Algorithms {
                 { base64Encoder.encodeToString(encrypt(it.toByteArray())) },
                 { String(decrypt(base64Decoder.decode(it))) },
                 { inputLen ->
-                    val paddingSize = (AES_256_CBC_BLOCK_LENGTH - inputLen % AES_256_CBC_BLOCK_LENGTH)
-                    base64EncodedLength(AES_256_CBC_BLOCK_LENGTH + inputLen + paddingSize)
+                    base64EncodedLength(AES_256_CBC_BLOCK_LENGTH + inputLen + pkcs5PaddingLen(inputLen, AES_256_CBC_BLOCK_LENGTH))
                 }
             )
         }
@@ -86,7 +91,7 @@ object Algorithms {
                 val decryptedBytes = cipher.doFinal(base64Decoder.decode(encryptedText))
                 String(decryptedBytes)
             },
-            { base64EncodedLength(it + paddingLen(it, BLOW_FISH_BLOCK_LENGTH)) }
+            { base64EncodedLength(it + pkcs5PaddingLen(it, BLOW_FISH_BLOCK_LENGTH)) }
         )
     }
 
@@ -122,7 +127,7 @@ object Algorithms {
                 val decryptedBytes = cipher.doFinal(EncodingUtils.subArray(decodedBytes, TRIPLE_DES_BLOCK_LENGTH, decodedBytes.size))
                 String(decryptedBytes)
             },
-            { base64EncodedLength(TRIPLE_DES_BLOCK_LENGTH + it + paddingLen(it, TRIPLE_DES_BLOCK_LENGTH)) }
+            { base64EncodedLength(TRIPLE_DES_BLOCK_LENGTH + it + pkcs5PaddingLen(it, TRIPLE_DES_BLOCK_LENGTH)) }
         )
     }
 }
