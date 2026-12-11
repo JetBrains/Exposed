@@ -46,6 +46,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
 
             is DeleteStatement -> {
                 transaction.flushCache()
+                transaction.entityCache.flushLinkChanges()
                 transaction.entityCache.removeTablesReferrers(statement.targetsSet.targetTables(), false)
                 if (!isExecutedWithinEntityLifecycle) {
                     statement.targets.filterIsInstance<IdTable<*>>().forEach {
@@ -56,6 +57,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
 
             is UpsertStatement<*>, is BatchUpsertStatement -> {
                 transaction.flushCache()
+                transaction.entityCache.flushLinkChanges()
                 transaction.entityCache.removeTablesReferrers(statement.targets, true)
                 if (!isExecutedWithinEntityLifecycle) {
                     statement.targets.filterIsInstance<IdTable<*>>().forEach {
@@ -66,6 +68,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
 
             is InsertStatement<*> -> {
                 transaction.flushCache()
+                transaction.entityCache.flushLinkChanges()
                 transaction.entityCache.removeTablesReferrers(listOf(statement.table), true)
             }
 
@@ -74,6 +77,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
 
             is UpdateStatement -> {
                 transaction.flushCache()
+                transaction.entityCache.flushLinkChanges()
                 transaction.entityCache.removeTablesReferrers(statement.targetsSet.targetTables(), false)
                 if (!isExecutedWithinEntityLifecycle) {
                     statement.targets.filterIsInstance<IdTable<*>>().forEach {
@@ -83,7 +87,10 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
             }
 
             else -> {
-                if (statement.type.group == StatementGroup.DDL) transaction.flushCache()
+                if (statement.type.group == StatementGroup.DDL) {
+                    transaction.flushCache()
+                    transaction.entityCache.flushLinkChanges()
+                }
             }
         }
     }
@@ -96,8 +103,10 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
 
     override fun beforeCommit(transaction: Transaction) {
         val created = transaction.flushCache()
+        transaction.entityCache.flushLinkChanges()
         transaction.alertSubscribers()
         val createdByHooks = transaction.flushCache()
+        transaction.entityCache.flushLinkChanges()
         EntityCache.invalidateGlobalCaches(created + createdByHooks)
     }
 
@@ -133,11 +142,13 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
         entityCache.data.clear()
         entityCache.inserts.clear()
         entityCache.updates.clear()
+        entityCache.mutableLinks.clear()
     }
 
     private fun Transaction.flushEntities(query: AbstractQuery<*>) {
         // Flush data before executing query or results may be unpredictable
         val tables = query.targets.filterIsInstance(IdTable::class.java).toSet()
         entityCache.flush(tables)
+        entityCache.flushLinkChanges(query.targets)
     }
 }

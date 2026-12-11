@@ -37,6 +37,29 @@ interface LazySizedIterable<T> : SizedIterable<T> {
     var loadedResult: List<T>?
 }
 
+/**
+ * Represents a [SizedIterable] that supports modifying its elements.
+ *
+ * Implementations track the changes in memory and apply them to the database when the owning entity
+ * is flushed.
+ */
+interface MutableSizedIterable<T> : SizedIterable<T> {
+    /** Adds the specified [element] to this collection. Returns `true` if the element was added, `false` if it was already present. */
+    fun add(element: T): Boolean
+
+    /** Removes the specified [element] from this collection. Returns `true` if the element was removed, `false` if it was not present. */
+    fun remove(element: T): Boolean
+
+    /** Adds all [elements] to this collection. Returns `true` if any of the elements were added, `false` otherwise. */
+    fun addAll(elements: Collection<T>): Boolean
+
+    /** Removes all [elements] from this collection. Returns `true` if any of the elements were removed, `false` otherwise. */
+    fun removeAll(elements: Collection<T>): Boolean
+
+    /** Removes all elements from this collection. */
+    fun clear()
+}
+
 /** Returns an [EmptySizedIterable]. */
 fun <T> emptySized(): SizedIterable<T> = EmptySizedIterable()
 

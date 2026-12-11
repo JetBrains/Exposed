@@ -22,6 +22,7 @@ val Transaction.entityCache: EntityCache by transactionScope { EntityCache(this)
 @Suppress("UNCHECKED_CAST")
 class EntityCache(private val transaction: Transaction) {
     private var flushingEntities = false
+    private var flushingLinks = false
     private var initializingEntities: LinkedIdentityHashSet<Entity<*>> = LinkedIdentityHashSet()
     internal val pendingInitializationLambdas = IdentityHashMap<Entity<*>, MutableList<(Entity<*>) -> Unit>>()
 
@@ -30,6 +31,7 @@ class EntityCache(private val transaction: Transaction) {
     internal val inserts = LinkedHashMap<IdTable<*>, MutableSet<Entity<*>>>()
     internal val updates = LinkedHashMap<IdTable<*>, MutableSet<Entity<*>>>()
     internal val referrers = HashMap<Column<*>, MutableMap<EntityID<*>, SizedIterable<*>>>()
+    internal val mutableLinks = HashMap<Column<*>, MutableMap<EntityID<*>, MutableReferenceCollection<*, *, *, *>>>()
 
     /**
      * The amount of entities to store in this [EntityCache] per [Entity] class.
@@ -294,6 +296,28 @@ class EntityCache(private val transaction: Transaction) {
     }
 
     /**
+     * Sends the pending changes of the stored mutable link collections to the database.
+     *
+     * The only collections flushed are those whose relationship is associated with any of the specified
+     * [tables], or all of them if no tables are specified.
+     */
+    internal fun flushLinkChanges(tables: Collection<Table>? = null) {
+        if (flushingLinks || mutableLinks.isEmpty()) return
+        try {
+            flushingLinks = true
+            // subscribers alerted by the executed statements may read via-references of other links,
+            // registering new collections while the pending ones are being flushed
+            val snapshot = mutableLinks.entries.map { it.key to it.value.values.toList() }
+            for ((column, collections) in snapshot) {
+                if (tables != null && column.table !in tables) continue
+                collections.forEach { it.flush() }
+            }
+        } finally {
+            flushingLinks = false
+        }
+    }
+
+    /**
      * Clears this [EntityCache] of all stored data, including any reference mappings.
      *
      * @param flush By default, pending inserts and updates for all cached entities will first be sent to the
@@ -301,10 +325,14 @@ class EntityCache(private val transaction: Transaction) {
      * @sample org.jetbrains.exposed.v1.tests.shared.entities.EntityCacheTests.changeEntityCacheMaxEntitiesToStoreInMiddleOfTransaction
      */
     fun clear(flush: Boolean = true) {
-        if (flush) flush()
+        if (flush) {
+            flush()
+            flushLinkChanges()
+        }
         data.clear()
         inserts.clear()
         updates.clear()
+        mutableLinks.clear()
         clearReferrersCache()
     }
 
