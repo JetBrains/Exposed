@@ -6,6 +6,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.DatabaseConfig
+import org.jetbrains.exposed.v1.core.vendors.H2Dialect
 import org.jetbrains.exposed.v1.jdbc.*
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.experimental.newSuspendedTransaction
@@ -21,9 +22,12 @@ import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.sql.Connection
+import java.sql.DriverManager
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class MultiDatabaseTest {
 
@@ -299,5 +303,35 @@ class MultiDatabaseTest {
             }
         }.get()
         TransactionManager.defaultDatabase = null
+    }
+
+    @Test
+    fun testMetadataIsNotReadThroughAnotherDatabasesTransaction() {
+        // No vendor and no default isolation level are configured, so both will be resolved lazily from this database's own metadata
+        val h2 = Database.connect(getNewConnection = {
+            DriverManager.getConnection("jdbc:h2:mem:metadata_owner;DB_CLOSE_DELAY=-1")
+        })
+        val sqlite = Database.connect(
+            url = "jdbc:sqlite:file:metadata_other?mode=memory&cache=shared",
+            driver = "org.sqlite.JDBC",
+        )
+
+        try {
+            transaction(sqlite) {
+                transaction(h2) { } // first use of H2 happens while SQLite's transaction is current/active
+                h2.url
+                h2.supportsSelectForUpdate
+            }
+
+            assertIs<H2Dialect>(h2.dialect, "Database resolved the dialect of another database")
+            assertTrue(h2.url.startsWith("jdbc:h2:"), "Database resolved the URL of another database: ${h2.url}")
+            transaction(h2) {
+                val sql = DMLTestsData.Cities.selectAll().forUpdate().prepareSQL(this)
+                assertTrue("FOR UPDATE" in sql, "Row lock was dropped from: $sql")
+            }
+        } finally {
+            TransactionManager.closeAndUnregister(h2)
+            TransactionManager.closeAndUnregister(sqlite)
+        }
     }
 }
