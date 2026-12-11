@@ -3,7 +3,9 @@ package org.jetbrains.exposed.v1.spring.transaction
 import org.jetbrains.exposed.v1.core.DatabaseConfig
 import org.jetbrains.exposed.v1.core.InternalApi
 import org.jetbrains.exposed.v1.core.StdOutSqlLogger
+import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.exposedLogger
+import org.jetbrains.exposed.v1.core.transactions.TransactionsHolder
 import org.jetbrains.exposed.v1.core.transactions.TransactionsHolderProvider
 import org.jetbrains.exposed.v1.core.transactions.currentTransactionOrNull
 import org.jetbrains.exposed.v1.core.transactions.transactionScope
@@ -70,28 +72,33 @@ class SpringTransactionManager(
 
     override fun doSuspend(transaction: Any): Any {
         val trxObject = transaction as ExposedTransactionObject
+        val transactionToSuspend = trxObject.getCurrentTransaction() ?: error("No transaction to suspend")
 
+        // unbind Spring JDBC connection reference
+        val connectionHolder = TransactionSynchronizationManager.unbindResource(dataSource) as ConnectionHolder
+
+        // The transaction to suspend is found by a database match, so it may not be at the top of the stack
         @OptIn(InternalApi::class)
-        return SuspendedObject(
-            transaction = trxObject.getCurrentTransaction() ?: error("No transaction to suspend"),
-            // unbind Spring JDBC connection reference
-            connectionHolder = TransactionSynchronizationManager.unbindResource(dataSource) as ConnectionHolder,
-        ).apply {
-            TransactionsHolderProvider.holder.removeTransaction()
-            trxObject.connectionHolder = null
-        }
+        val depth = TransactionsHolderProvider.holder.removeTransaction(transactionToSuspend)
+        trxObject.connectionHolder = null
+
+        return SuspendedObject(transactionToSuspend, depth, connectionHolder)
     }
 
     override fun doResume(transaction: Any?, suspendedResources: Any) {
         val suspendedObject = suspendedResources as SuspendedObject
 
+        // In the event that the suspended transaction had not been at the top of the stack,
+        // this ensures it always returns to its original position in the stack.
         @OptIn(InternalApi::class)
-        TransactionsHolderProvider.holder.storeTransaction(suspendedObject.transaction)
+        TransactionsHolderProvider.holder.storeTransaction(suspendedObject.transaction, suspendedObject.stackDepth)
         TransactionSynchronizationManager.bindResource(dataSource, suspendedObject.connectionHolder)
     }
 
     private data class SuspendedObject(
         val transaction: JdbcTransaction,
+        /** The number of transactions that were stored after [transaction] before it was suspended. 0 means it was top. */
+        val stackDepth: Int,
         val connectionHolder: ConnectionHolder,
     )
 
@@ -282,3 +289,50 @@ private var JdbcTransaction.isRollback by transactionScope { false }
 
 /** Returns the rollback status of the current [JdbcTransaction]. */
 internal fun JdbcTransaction.isMarkedRollback(): Boolean = isRollback
+
+/**
+ * Removes the specified [transaction] from the underlying data structure, even if other transactions were stored after
+ * it. In the event of the latter, these other transactions are temporarily removed and then stored again in their
+ * original order.
+ *
+ * @return The number of transactions (potentially) stored after the specified [transaction], so 0 if the latter is top.
+ * @throws IllegalStateException if a match for the specified [transaction] is not found.
+ */
+@OptIn(InternalApi::class)
+private fun TransactionsHolder.removeTransaction(transaction: Transaction): Int {
+    val storedAfter = ArrayDeque<Transaction>()
+    try {
+        repeat(size) {
+            val removed = removeTransaction()
+            if (removed.transactionId == transaction.transactionId) return storedAfter.size
+            storedAfter.addFirst(removed)
+        }
+    } finally {
+        storedAfter.forEach {
+            storeTransaction(it)
+        }
+    }
+    // not reachable by built-in holder and this manager's doSuspend, which guarantees that a match will be found.
+    // Only potentially reachable if a custom TransactionsHolder breaks any of its contracts.
+    error("Transaction ${transaction.transactionId} to suspend is not stored in the current transactions holder")
+}
+
+/**
+ * Stores the specified [transaction] in this holder under the specified [depth] of more recently stored transactions.
+ * This is meant to reverse a previous call to the `removeTransaction` overload that specifies the transaction.
+ */
+@OptIn(InternalApi::class)
+private fun TransactionsHolder.storeTransaction(transaction: Transaction, depth: Int) {
+    val storedAfter = ArrayDeque<Transaction>()
+    try {
+        repeat(minOf(depth, size)) {
+            val removed = removeTransaction()
+            storedAfter.addFirst(removed)
+        }
+        storeTransaction(transaction)
+    } finally {
+        storedAfter.forEach {
+            storeTransaction(it)
+        }
+    }
+}
