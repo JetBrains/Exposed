@@ -1,13 +1,27 @@
 # 1.6.2
 
 Bug fixes:
-* fix: EXPOSED-1146 Account for full PKCS5 padding block in Blowfish and Triple DES maxColLength by @bogwalk in https://github.com/JetBrains/Exposed/pull/3048
+* fix: EXPOSED-1120 Escape backslashes in MySQL/MariaDB string literals by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3004
+* fix: EXPOSED-1121 Reject block comment delimiters in query comment content by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3040
+* fix: EXPOSED-1124 Render binary values as hex literals in displayed SQL by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3043
+* fix: EXPOSED-1136 Bind or quote table and schema names in JDBC metadata queries by @bog-walk in https://github.com/JetBrains/Exposed/pull/3051
+* fix: EXPOSED-1138 Bind schema, table, and catalog values in R2DBC metadata queries by @bog-walk in https://github.com/JetBrains/Exposed/pull/3050
+* fix: EXPOSED-1145 Invalid UTF-8 bytes are lost by encryptedBinary before encryption by @bog-walk in https://github.com/JetBrains/Exposed/pull/3047
+* fix: EXPOSED-1146 Account for full PKCS5 padding block in Blowfish and Triple DES maxColLength by @bog-walk in https://github.com/JetBrains/Exposed/pull/3048
   * Before this fix, `maxColLength` under-sized Blowfish and Triple DES ciphertext when the plaintext length in bytes was
     a multiple of 8. Writing such a value to a column sized with `maxColLength` was rejected by most databases. Some databases
     with permissive settings (e.g. MySQL/MariaDB non-strict mode, SQL Server with ANSI_WARNINGS OFF) may have instead truncated
     the value silently, leading to the row not being able to be decrypted anyway.
   * After this fix, any newly created tables with columns sized by `maxColLength` get the correct size. Existing columns
     keep their smaller size and must be widened manually to fully avoid this bug.
+* fix: EXPOSED-1154 Spring REQUIRES_NEW potentially removes the incorrect transaction on doSuspend by @bog-walk in https://github.com/JetBrains/Exposed/pull/3045
+* fix: EXPOSED-1155 Database & R2dbcDatabase metadata use stricter current transaction checks by @bog-walk in https://github.com/JetBrains/Exposed/pull/3049
+
+Documentation:
+* docs: fix: Writerside errors by @vnikolova in https://github.com/JetBrains/Exposed/pull/3001
+
+Infrastructure:
+* ci: Publish API docs to exposed-api-docs on each release by @obabichevjb in https://github.com/JetBrains/Exposed/pull/3028
 
 # 1.6.1
 
