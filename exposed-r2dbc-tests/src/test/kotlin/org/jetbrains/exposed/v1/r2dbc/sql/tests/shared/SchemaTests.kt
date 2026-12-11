@@ -23,6 +23,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
+import kotlin.test.assertTrue
 
 class SchemaTests : R2dbcDatabaseTestsBase() {
     @Test
@@ -244,6 +245,20 @@ class SchemaTests : R2dbcDatabaseTestsBase() {
                     SchemaUtils.dropSchema(schema, cascade = true)
                 }
             }
+        }
+    }
+
+    @Test
+    fun testQuoteInSchemaNameDoesNotAlterTableMetadataQuery() {
+        val tester = object : Table("tester_probe") {
+            val amount = integer("amount")
+        }
+
+        withTables(tester) {
+            val names = connection().metadata {
+                tableNames().get("PUBLIC' OR 1=1 -- ")
+            }
+            assertTrue(names.isEmpty(), "A schema name with a quote must not list tables from other schemas: $names")
         }
     }
 }

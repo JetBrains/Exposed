@@ -113,7 +113,11 @@ internal open class MySQLMetadata : MetadataProvider(MySQLPropertyProvider(), My
     }
 
     override fun setCatalog(value: String): String {
-        return "USE $value"
+        // A database name can't be a bound parameter, so it is quoted as an identifier unless it already is detected as one.
+        // This is identical to what the MySQL JDBC driver does at its source.
+        val isQuoted = value.length > 1 && value.startsWith('`') && value.endsWith('`')
+        val identifier = if (isQuoted) value else "`${value.replace("`", "``")}`"
+        return "USE $identifier"
     }
 
     override fun getSchema(): String = ""
@@ -128,11 +132,11 @@ internal open class MySQLMetadata : MetadataProvider(MySQLPropertyProvider(), My
 
     override fun getSchemas(): String = ""
 
-    override fun getTables(catalog: String, schemaPattern: String): String {
-        return buildString {
+    override fun getTables(catalog: String, schemaPattern: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT TABLE_SCHEMA AS TABLE_CAT, NULL AS TABLE_SCHEM, TABLE_NAME ")
             append("FROM INFORMATION_SCHEMA.TABLES ")
-            append("WHERE TABLE_SCHEMA = '$catalog' ")
+            append("WHERE TABLE_SCHEMA = ${bind(catalog)} ")
             append("AND TABLE_TYPE = 'BASE TABLE' ")
             append("ORDER BY TABLE_CAT, TABLE_NAME")
         }
@@ -140,14 +144,14 @@ internal open class MySQLMetadata : MetadataProvider(MySQLPropertyProvider(), My
 
     override fun getAllSequences(): String = ""
 
-    override fun getSequences(catalog: String, schemaPattern: String, table: String): String = ""
+    override fun getSequences(catalog: String, schemaPattern: String, table: String): MetadataQuery = MetadataQuery.EMPTY
 
-    override fun getColumns(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getColumns(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT COLUMN_NAME, ")
-            typeProvider.appendDataTypes("DATA_TYPE", "DATA_TYPE", this)
+            typeProvider.appendDataTypes("DATA_TYPE", "DATA_TYPE", sql)
             append(", ")
-            typeProvider.appendDataPrecisions("DATA_TYPE", "COLUMN_SIZE", this)
+            typeProvider.appendDataPrecisions("DATA_TYPE", "COLUMN_SIZE", sql)
             append(", ")
             append("NUMERIC_SCALE AS DECIMAL_DIGITS, ")
             append("CASE WHEN IS_NULLABLE = 'YES' THEN 'TRUE' ELSE 'FALSE' END AS NULLABLE, ")
@@ -155,71 +159,71 @@ internal open class MySQLMetadata : MetadataProvider(MySQLPropertyProvider(), My
             append("CASE WHEN EXTRA = 'auto_increment' THEN 'YES' ELSE 'NO' END AS IS_AUTOINCREMENT, ")
             append("COLUMN_COMMENT AS REMARKS ")
             append("FROM INFORMATION_SCHEMA.COLUMNS ")
-            append("WHERE TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND TABLE_NAME = '$table' ")
+            append("WHERE TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND TABLE_NAME = ${bind(table)} ")
             append("ORDER BY ORDINAL_POSITION")
         }
     }
 
-    override fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT COLUMN_NAME, INDEX_NAME AS PK_NAME ")
             append("FROM INFORMATION_SCHEMA.STATISTICS ")
-            append("WHERE TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND TABLE_NAME = '$table' ")
+            append("WHERE TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND TABLE_NAME = ${bind(table)} ")
             append("AND INDEX_NAME = 'PRIMARY' ")
             append("ORDER BY COLUMN_NAME")
         }
     }
 
-    override fun getIndexInfo(catalog: String, schemaPattern: String, table: String): String {
+    override fun getIndexInfo(catalog: String, schemaPattern: String, table: String): MetadataQuery {
         // EXPRESSION AS FILTER_CONDITION <-- this actually returns the correct functional index string
         // but this goes against JDBC metadata query, which always returns null for this result field.
         // R2dbc migration tests that currently pass would fail if the correct query is used as different results would be returned.
         // There is no way for built-in JDBC metadata check to use EXPRESSION without switching to a hard-coded SQL query like below.
         // Leaving the original query so that JDBC and R2DBC migration checks match, until the potential future when
         // a single metadata query can be shared between the 2 modules.
-        return buildString {
+        return buildMetadataQuery {
             append("SELECT CASE WHEN NON_UNIQUE = 0 THEN 'FALSE' ELSE 'TRUE' END AS NON_UNIQUE, ")
             append("INDEX_NAME, SEQ_IN_INDEX AS ORDINAL_POSITION, ")
             append("COLUMN_NAME, NULL AS FILTER_CONDITION ")
             append("FROM INFORMATION_SCHEMA.STATISTICS ")
-            append("WHERE TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND TABLE_NAME = '$table' ")
+            append("WHERE TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND TABLE_NAME = ${bind(table)} ")
             append("ORDER BY NON_UNIQUE, INDEX_NAME, ORDINAL_POSITION")
         }
     }
 
-    override fun getImportedKeys(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getImportedKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT kcu.REFERENCED_TABLE_NAME AS PKTABLE_NAME, kcu.REFERENCED_COLUMN_NAME AS PKCOLUMN_NAME, ")
             append("kcu.TABLE_NAME AS FKTABLE_NAME, kcu.COLUMN_NAME AS FKCOLUMN_NAME, ")
             append("kcu.ORDINAL_POSITION AS KEY_SEQ, ")
-            typeProvider.appendReferenceOptions("rc.UPDATE_RULE", "UPDATE_RULE", this)
+            typeProvider.appendReferenceOptions("rc.UPDATE_RULE", "UPDATE_RULE", sql)
             append(", ")
-            typeProvider.appendReferenceOptions("rc.DELETE_RULE", "DELETE_RULE", this)
+            typeProvider.appendReferenceOptions("rc.DELETE_RULE", "DELETE_RULE", sql)
             append(", ")
             append("rc.CONSTRAINT_NAME AS FK_NAME ")
             append("FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc ")
             append("INNER JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu ")
             append("ON rc.CONSTRAINT_SCHEMA = kcu.TABLE_SCHEMA AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME ")
-            append("WHERE kcu.TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND kcu.CONSTRAINT_SCHEMA LIKE '$schemaPattern' ")
-            append("AND rc.CONSTRAINT_SCHEMA LIKE '$schemaPattern' ")
-            append("AND kcu.TABLE_NAME = '$table' ")
+            append("WHERE kcu.TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND kcu.CONSTRAINT_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND rc.CONSTRAINT_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND kcu.TABLE_NAME = ${bind(table)} ")
             append("ORDER BY PKTABLE_NAME, KEY_SEQ")
         }
     }
 
-    override fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT tc.CONSTRAINT_NAME AS CONSTRAINT_NAME, cc.CHECK_CLAUSE AS CHECK_CLAUSE ")
             append("FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS tc ")
             append("JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS AS cc ")
             append("ON tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME ")
             append("WHERE tc.CONSTRAINT_TYPE = 'CHECK' ")
-            append("AND tc.TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND tc.TABLE_NAME = '$table' ")
+            append("AND tc.TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND tc.TABLE_NAME = ${bind(table)} ")
         }
     }
 }

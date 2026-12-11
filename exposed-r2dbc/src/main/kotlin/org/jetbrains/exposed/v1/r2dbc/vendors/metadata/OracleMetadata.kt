@@ -109,11 +109,11 @@ internal class OracleMetadata : MetadataProvider(OraclePropertyProvider, OracleT
         }
     }
 
-    override fun getTables(catalog: String, schemaPattern: String): String {
-        return buildString {
+    override fun getTables(catalog: String, schemaPattern: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT NULL AS TABLE_CAT, OWNER AS TABLE_SCHEM, TABLE_NAME ")
             append("FROM ALL_TABLES ")
-            append("WHERE OWNER LIKE '$schemaPattern' ")
+            append("WHERE OWNER LIKE ${bind(schemaPattern)} ")
             append("ORDER BY TABLE_SCHEM, TABLE_NAME")
         }
     }
@@ -126,14 +126,14 @@ internal class OracleMetadata : MetadataProvider(OraclePropertyProvider, OracleT
         }
     }
 
-    override fun getSequences(catalog: String, schemaPattern: String, table: String): String = ""
+    override fun getSequences(catalog: String, schemaPattern: String, table: String): MetadataQuery = MetadataQuery.EMPTY
 
-    override fun getColumns(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getColumns(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT c.COLUMN_NAME, ")
-            typeProvider.appendDataTypes("c.DATA_TYPE", "DATA_TYPE", this)
+            typeProvider.appendDataTypes("c.DATA_TYPE", "DATA_TYPE", sql)
             append(", ")
-            typeProvider.appendDataPrecisions("c.DATA_TYPE", "COLUMN_SIZE", this)
+            typeProvider.appendDataPrecisions("c.DATA_TYPE", "COLUMN_SIZE", sql)
             append(", ")
             append("c.DATA_SCALE AS DECIMAL_DIGITS, ")
             append("CASE WHEN c.NULLABLE = 'Y' THEN 'TRUE' ELSE 'FALSE' END AS NULLABLE, ")
@@ -142,45 +142,45 @@ internal class OracleMetadata : MetadataProvider(OraclePropertyProvider, OracleT
             append("cc.COMMENTS AS REMARKS ")
             append("FROM ALL_TAB_COLUMNS c ")
             append("LEFT JOIN ALL_COL_COMMENTS cc ON c.OWNER = cc.OWNER AND c.TABLE_NAME = cc.TABLE_NAME AND c.COLUMN_NAME = cc.COLUMN_NAME ")
-            append("WHERE c.OWNER LIKE '$schemaPattern' ")
-            append("AND c.TABLE_NAME = '$table' ")
+            append("WHERE c.OWNER LIKE ${bind(schemaPattern)} ")
+            append("AND c.TABLE_NAME = ${bind(table)} ")
             append("ORDER BY ORDINAL_POSITION")
         }
     }
 
-    override fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT acc.COLUMN_NAME AS COLUMN_NAME, ac.CONSTRAINT_NAME AS PK_NAME ")
             append("FROM ALL_CONSTRAINTS ac ")
             append("INNER JOIN ALL_CONS_COLUMNS acc ")
             append("ON ac.CONSTRAINT_NAME = acc.CONSTRAINT_NAME AND ac.OWNER = acc.OWNER AND ac.TABLE_NAME = acc.TABLE_NAME ")
-            append("WHERE ac.OWNER LIKE '$schemaPattern' ")
-            append("AND ac.TABLE_NAME = '$table' ")
+            append("WHERE ac.OWNER LIKE ${bind(schemaPattern)} ")
+            append("AND ac.TABLE_NAME = ${bind(table)} ")
             append("AND ac.CONSTRAINT_TYPE = 'P' ")
             append("ORDER BY COLUMN_NAME")
         }
     }
 
-    override fun getIndexInfo(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getIndexInfo(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT CASE WHEN ai.UNIQUENESS = 'NONUNIQUE' THEN 'TRUE' ELSE 'FALSE' END AS NON_UNIQUE, ")
             append("ai.INDEX_NAME AS INDEX_NAME, aic.COLUMN_POSITION AS ORDINAL_POSITION, ")
             append("aic.COLUMN_NAME AS COLUMN_NAME, NULL AS FILTER_CONDITION ")
             append("FROM ALL_INDEXES ai ")
             append("INNER JOIN ALL_IND_COLUMNS aic ")
             append("ON ai.INDEX_NAME = aic.INDEX_NAME AND ai.OWNER = aic.INDEX_OWNER AND ai.TABLE_NAME = aic.TABLE_NAME ")
-            append("WHERE ai.OWNER LIKE '$schemaPattern' ")
-            append("AND ai.TABLE_NAME = '$table' ")
+            append("WHERE ai.OWNER LIKE ${bind(schemaPattern)} ")
+            append("AND ai.TABLE_NAME = ${bind(table)} ")
             append("ORDER BY NON_UNIQUE, INDEX_NAME, ORDINAL_POSITION")
         }
     }
 
-    override fun getImportedKeys(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getImportedKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT acc_pk.TABLE_NAME AS PKTABLE_NAME, acc_pk.COLUMN_NAME AS PKCOLUMN_NAME, ")
             append("ac.TABLE_NAME AS FKTABLE_NAME, acc.COLUMN_NAME AS FKCOLUMN_NAME, ")
             append("acc.POSITION AS KEY_SEQ, NULL AS UPDATE_RULE, ")
-            typeProvider.appendReferenceOptions("ac.DELETE_RULE", "DELETE_RULE", this)
+            typeProvider.appendReferenceOptions("ac.DELETE_RULE", "DELETE_RULE", sql)
             append(", ")
             append("ac.CONSTRAINT_NAME AS FK_NAME ")
             append("FROM ALL_CONSTRAINTS ac ")
@@ -188,20 +188,20 @@ internal class OracleMetadata : MetadataProvider(OraclePropertyProvider, OracleT
             append("ON ac.CONSTRAINT_NAME = acc.CONSTRAINT_NAME AND ac.OWNER = acc.OWNER ")
             append("JOIN ALL_CONS_COLUMNS acc_pk ")
             append("ON ac.R_CONSTRAINT_NAME = acc_pk.CONSTRAINT_NAME AND ac.R_OWNER = acc_pk.OWNER ")
-            append("WHERE ac.OWNER LIKE '$schemaPattern' ")
-            append("AND ac.TABLE_NAME = '$table' ")
+            append("WHERE ac.OWNER LIKE ${bind(schemaPattern)} ")
+            append("AND ac.TABLE_NAME = ${bind(table)} ")
             append("AND ac.CONSTRAINT_TYPE = 'R' ")
             append("ORDER BY PKTABLE_NAME, KEY_SEQ")
         }
     }
 
-    override fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT ac.CONSTRAINT_NAME, ac.SEARCH_CONDITION AS CHECK_CLAUSE ")
             append("FROM ALL_CONSTRAINTS ac ")
             append("WHERE ac.CONSTRAINT_TYPE = 'C' AND ac.CONSTRAINT_NAME NOT LIKE 'SYS_C%' ")
-            append("AND ac.OWNER LIKE '$schemaPattern' ")
-            append("AND ac.TABLE_NAME = '$table' ")
+            append("AND ac.OWNER LIKE ${bind(schemaPattern)} ")
+            append("AND ac.TABLE_NAME = ${bind(table)} ")
         }
     }
 }

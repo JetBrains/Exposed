@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test
 import java.sql.Types
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.milliseconds
 
 class ConnectionTests : DatabaseTestsBase() {
@@ -124,6 +125,23 @@ class ConnectionTests : DatabaseTestsBase() {
                     }
                 )
             }
+        }
+    }
+
+    @Test
+    fun testQuoteInTableNameDoesNotAlterPrimaryKeyMetadataQuery() {
+        val tester = object : Table("tester_probe") {
+            val amount = integer("amount")
+            override val primaryKey = PrimaryKey(amount)
+        }
+
+        // SQLite's driver throws for any table that doesn't exist, so a missing table can't be looked up in this case
+        withTables(excludeSettings = listOf(TestDB.SQLITE), tester) {
+            val missing = Table("missing' OR 1=1 -- ")
+            val result = connection.metadata {
+                existingPrimaryKeys(missing)[missing]
+            }
+            assertNull(result, "A table name with a quote must not return another table's primary key: $result")
         }
     }
 

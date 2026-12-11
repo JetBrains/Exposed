@@ -17,6 +17,7 @@ import org.jetbrains.exposed.v1.core.utils.CacheWithSuspendableDefault
 import org.jetbrains.exposed.v1.core.vendors.*
 import org.jetbrains.exposed.v1.r2dbc.SchemaUtils
 import org.jetbrains.exposed.v1.r2dbc.mappers.R2dbcRegistryTypeMappingImpl
+import org.jetbrains.exposed.v1.r2dbc.statements.createStatement
 import org.jetbrains.exposed.v1.r2dbc.statements.executeSQL
 import org.jetbrains.exposed.v1.r2dbc.statements.getCurrentCatalog
 import org.jetbrains.exposed.v1.r2dbc.statements.getCurrentSchema
