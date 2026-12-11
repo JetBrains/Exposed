@@ -12,7 +12,7 @@ plugins {
 }
 
 group = "org.jetbrains.exposed.plugin"
-version = "1.6.1"
+version = "1.6.2"
 description = "Exposed Gradle plugin"
 
 repositories {
