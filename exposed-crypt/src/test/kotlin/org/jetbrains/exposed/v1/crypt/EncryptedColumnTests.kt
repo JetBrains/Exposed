@@ -8,30 +8,34 @@ import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
+import org.jetbrains.exposed.v1.tests.NOT_APPLICABLE_TO_R2DBC
+import org.jetbrains.exposed.v1.tests.TestDB
 import org.jetbrains.exposed.v1.tests.shared.assertEquals
 import org.jetbrains.exposed.v1.tests.shared.assertTrue
+import org.junit.jupiter.api.Assumptions
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
 class EncryptedColumnTests : DatabaseTestsBase() {
+    @Tag(NOT_APPLICABLE_TO_R2DBC)
     @Test
     fun testOutputLengthOfEncryption() {
+        Assumptions.assumeTrue(TestDB.H2_V2 in TestDB.enabledDialects())
+
         fun testSize(algorithm: String, encryptor: Encryptor, str: String) =
             assertEquals(
                 encryptor.maxColLength(str.toByteArray().size),
                 encryptor.encrypt(str).toByteArray().size,
-                "Failed to calculate length of $algorithm's output."
+                "Failed to calculate length of $algorithm's output for a ${str.toByteArray().size}-byte input."
             )
 
-        val encryptors = arrayOf(
-            "AES_256_PBE_GCM" to Algorithms.AES_256_PBE_GCM("passwd", "12345678"),
-            "AES_256_PBE_CBC" to Algorithms.AES_256_PBE_CBC("passwd", "12345678"),
-            "BLOW_FISH" to Algorithms.BLOW_FISH("sadsad"),
-            "TRIPLE_DES" to Algorithms.TRIPLE_DES("1".repeat(24))
-        )
-        val testStrings = arrayOf("1", "2".repeat(10), "3".repeat(31), "4".repeat(1001), "5".repeat(5391))
+        val unalignedStrings = arrayOf("1", "2".repeat(10), "3".repeat(31), "4".repeat(1001), "5".repeat(5391))
+        // Lengths that are a multiple of the cipher block size, which padding extends by a full block
+        val blockAlignedStrings = arrayOf("", "6".repeat(8), "7".repeat(16), "8".repeat(64))
+        val testStrings = unalignedStrings + blockAlignedStrings
 
-        for ((algorithm, encryptor) in encryptors) {
+        for ((algorithm, encryptor) in allEncryptors()) {
             for (testStr in testStrings) {
                 testSize(algorithm, encryptor, testStr)
             }
@@ -124,4 +128,11 @@ class EncryptedColumnTests : DatabaseTestsBase() {
             assertEquals(updatedAddress, stringTable.selectAll().where { stringTable.id eq id }.single()[stringTable.address])
         }
     }
+
+    private fun allEncryptors(): List<Pair<String, Encryptor>> = listOf(
+        "AES_256_PBE_GCM" to Algorithms.AES_256_PBE_GCM("passwd", "12345678"),
+        "AES_256_PBE_CBC" to Algorithms.AES_256_PBE_CBC("passwd", "12345678"),
+        "BLOW_FISH" to Algorithms.BLOW_FISH("sadsad"),
+        "TRIPLE_DES" to Algorithms.TRIPLE_DES("1".repeat(24))
+    )
 }
