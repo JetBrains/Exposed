@@ -173,8 +173,8 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
     }
 
     @OptIn(InternalApi::class)
-    private fun JdbcResult.extractColumns(tableName: String): List<ColumnMetadata> {
-        val prefetchedColumnTypes = fetchAllColumnTypes(tableName)
+    private fun JdbcResult.extractColumns(tableName: String, schemaName: String): List<ColumnMetadata> {
+        val prefetchedColumnTypes = fetchAllColumnTypes(tableName, schemaName)
         val result = mutableListOf<ColumnMetadata>()
         while (next()) {
             with(ExposedMetadataUtils) {
@@ -185,15 +185,19 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
     }
 
     /**
-     * Returns a map of all the columns' names mapped to their type.
+     * Returns a map of all the columns' names mapped to their type, for the table [tableName] in the schema [schemaName],
+     * both as stored by the database and without quotes.
      *
      * Currently, only H2Dialect will actually return a result.
      */
-    private fun fetchAllColumnTypes(tableName: String): Map<String, String> {
+    private fun fetchAllColumnTypes(tableName: String, schemaName: String): Map<String, String> {
         if (currentDialect !is H2Dialect) return emptyMap()
 
+        // Names can't be bound parameters in SHOW COLUMNS, so they are written as quoted identifiers
+        fun quoted(identifier: String) = "\"${identifier.trim('"').replace("\"", "\"\"")}\""
+
         val map = mutableMapOf<String, String>()
-        metadata.connection.executeSQL("SHOW COLUMNS FROM $tableName") { rs ->
+        metadata.connection.executeSQL("SHOW COLUMNS FROM ${quoted(tableName)} FROM ${quoted(schemaName)}") { rs ->
             while (rs.next()) {
                 val field = rs.getString("FIELD")
                 val type = rs.getString("TYPE").uppercase()
@@ -214,7 +218,7 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
                 val rs = JdbcResult(
                     metadata.getColumns(catalog, schema, table.nameInDatabaseCaseUnquoted(), "%")
                 )
-                val columns = rs.extractColumns(tableName = table.nameInDatabaseCase())
+                val columns = rs.extractColumns(tableName = table.nameInDatabaseCaseUnquoted(), schemaName = schema)
                 check(columns.isNotEmpty())
                 result[table] = columns
                 rs.result.close()
@@ -428,8 +432,10 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
         tables.forEach { table ->
             val transaction = TransactionManager.current()
             val checkConstraints = mutableListOf<CheckConstraint>()
+            val (_, tableSchema) = tableCatalogAndSchema(table)
             metadata.connection.executeSQL(
-                getCheckConstraintsQuery(table)
+                getCheckConstraintsQuery(),
+                listOf(tableSchema, table.nameInDatabaseCaseUnquoted())
             ) { rs ->
                 while (rs.next()) {
                     checkConstraints.add(
@@ -446,9 +452,11 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
         return result
     }
 
-    private fun getCheckConstraintsQuery(table: Table): String {
-        val (_, tableSchema) = tableCatalogAndSchema(table)
-        val tableName = table.nameInDatabaseCaseUnquoted()
+    /**
+     * Returns the query for the check constraints of a table, with 2 parameters to bind, in this order:
+     * the schema name patter, and the table name pattern.
+     */
+    private fun getCheckConstraintsQuery(): String {
         return when (currentDialect) {
             is PostgreSQLDialect -> """
                 SELECT cc.conname AS CONSTRAINT_NAME, pg_catalog.pg_get_constraintdef(cc.oid, true) AS CHECK_CLAUSE
@@ -456,15 +464,15 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
                     JOIN pg_catalog.pg_namespace AS n ON (ct.relnamespace = n.oid)
                     JOIN pg_catalog.pg_constraint AS cc ON (ct.oid = cc.conrelid)
                     WHERE cc.contype = 'c' AND cc.conrelid <> 0
-                    AND n.nspname LIKE '$tableSchema'
-                    AND ct.relname = '$tableName'
+                    AND n.nspname LIKE ?
+                    AND ct.relname = ?
             """.trimIndent()
             is OracleDialect -> """
                     SELECT ac.CONSTRAINT_NAME, ac.SEARCH_CONDITION AS CHECK_CLAUSE
                     FROM ALL_CONSTRAINTS ac
                     WHERE ac.CONSTRAINT_TYPE = 'C' AND ac.CONSTRAINT_NAME NOT LIKE 'SYS_C%'
-                    AND ac.OWNER LIKE '$tableSchema'
-                    AND ac.TABLE_NAME = '$tableName'
+                    AND ac.OWNER LIKE ?
+                    AND ac.TABLE_NAME = ?
             """.trimIndent()
             else -> """
                     SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
@@ -472,8 +480,8 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
                     JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS cc
                         ON tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
                     WHERE tc.CONSTRAINT_TYPE = 'CHECK'
-                    AND tc.TABLE_SCHEMA LIKE '$tableSchema'
-                    AND tc.TABLE_NAME = '$tableName'
+                    AND tc.TABLE_SCHEMA LIKE ?
+                    AND tc.TABLE_NAME = ?
             """.trimIndent()
         }
     }
@@ -526,10 +534,11 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
                                 FROM pg_catalog.pg_sequence seq
                                 JOIN pg_catalog.pg_class s ON s.oid = seq.seqrelid AND s.relkind = 'S'
                                 JOIN pg_catalog.pg_namespace sns ON s.relnamespace = sns.oid
-                                WHERE sns.nspname = '$tableSchema'
+                                WHERE sns.nspname = ?
                              ) seq_details ON seq_details.seq_id = d.objid
-                    WHERE tns.nspname = '$tableSchema' AND t.relname = '${table.nameInDatabaseCaseUnquoted()}'
-                """.trimIndent()
+                    WHERE tns.nspname = ? AND t.relname = ?
+                """.trimIndent(),
+                listOf(tableSchema, tableSchema, table.nameInDatabaseCaseUnquoted())
             ) { rs ->
                 val tmpSequences = mutableListOf<Sequence>()
                 while (rs.next()) {
@@ -600,8 +609,11 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
         val dialect = currentDialect
 
         return if (dialect is MysqlDialect) {
-            val inTableList = allTables.keys.joinToString("','", prefix = " ku.TABLE_NAME IN ('", postfix = "')")
-            val tableSchema = "'${tables.mapNotNull { it.schemaName }.toSet().singleOrNull() ?: currentSchema}'"
+            // An empty IN () list is invalid SQL, and no tables have no constraints
+            if (allTables.isEmpty()) return emptyMap()
+
+            val tableNamePlaceholders = allTables.keys.joinToString(",") { "?" }
+            val tableSchema = tables.mapNotNull { it.schemaName }.toSet().singleOrNull() ?: currentSchema.orEmpty()
             val constraintsToLoad = HashMap<String, MutableMap<String, ForeignKeyConstraint>>()
             metadata.connection.executeSQL(
                 """
@@ -616,12 +628,13 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
                     FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc
                       INNER JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku
                         ON ku.TABLE_SCHEMA = rc.CONSTRAINT_SCHEMA AND rc.CONSTRAINT_NAME = ku.CONSTRAINT_NAME
-                    WHERE ku.TABLE_SCHEMA = $tableSchema
-                      AND ku.CONSTRAINT_SCHEMA = $tableSchema
-                      AND rc.CONSTRAINT_SCHEMA = $tableSchema
-                      AND $inTableList
+                    WHERE ku.TABLE_SCHEMA = ?
+                      AND ku.CONSTRAINT_SCHEMA = ?
+                      AND rc.CONSTRAINT_SCHEMA = ?
+                      AND ku.TABLE_NAME IN ($tableNamePlaceholders)
                     ORDER BY ku.ORDINAL_POSITION
-                """.trimIndent()
+                """.trimIndent(),
+                listOf(tableSchema, tableSchema, tableSchema) + allTables.keys
             ) { rs ->
                 while (rs.next()) {
                     rs.extractForeignKeys(allTables, true)?.let { (fromTableName, fk) ->
