@@ -21,6 +21,7 @@ import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.vendors.ColumnMetadata
 import org.jetbrains.exposed.v1.core.vendors.H2Dialect
 import org.jetbrains.exposed.v1.r2dbc.ExposedR2dbcException
@@ -143,6 +144,74 @@ class ConnectionTests : R2dbcDatabaseTestsBase() {
                 existingPrimaryKeys(missing)[missing]
             }
             assertNull(result, "A table name with a quote must not return another table's primary key: $result")
+        }
+    }
+
+    @Test
+    fun testQuoteInTableNameDoesNotAlterCheckConstraintMetadataQuery() {
+        val tester = object : Table("tester_probe") {
+            val amount = integer("amount").check { it greater 0 }
+        }
+
+        // CHECK constraints not added to MySQL until 8.0.16
+        withTables(excludeSettings = listOf(TestDB.MYSQL_V5), tester) {
+            val missing = Table("missing' OR 1=1 -- ")
+            val result = connection().metadata {
+                existingCheckConstraints(missing)[missing].orEmpty()
+            }
+            assertTrue(result.isEmpty(), "A table name with a quote must not return another table's checks: $result")
+        }
+    }
+
+    @Test
+    fun testQuoteInTableNameDoesNotAlterSequenceMetadataQuery() {
+        val tester = object : IntIdTable("tester_probe") {
+            val amount = integer("amount")
+        }
+
+        withTables(excludeSettings = TestDB.ALL - TestDB.ALL_POSTGRES, tester) {
+            val missing = Table("missing' OR 1=1 -- ")
+            val result = connection().metadata {
+                existingSequences(missing)[missing].orEmpty()
+            }
+            assertTrue(result.isEmpty(), "A table name with a quote must not return another table's sequences: $result")
+        }
+    }
+
+    @Test
+    fun testQuoteInTableNameDoesNotAlterForeignKeyMetadataQuery() {
+        val parent = object : LongIdTable("parent") {
+            val scale = integer("scale").uniqueIndex()
+        }
+        val child = object : LongIdTable("child") {
+            val scale = reference("scale", parent.scale)
+        }
+
+        // MySQL 5 fails early by rejecting a table name ending with a space in INFORMATION_SCHEMA queries
+        withTables(excludeSettings = listOf(TestDB.MYSQL_V5), child, parent) {
+            val missing = Table("missing' OR 1=1 -- ")
+            val result = connection().metadata {
+                tableConstraints(listOf(missing))
+            }
+            val foreignKeys = result.values.flatten()
+            assertTrue(
+                foreignKeys.isEmpty(),
+                "A table name with a quote must not return another table's foreign keys: $foreignKeys"
+            )
+        }
+    }
+
+    @Test
+    fun testQuoteInTableNameDoesNotBreakColumnMetadataQuery() {
+        val tester = object : Table("tester'probe") {
+            val amount = integer("amount")
+        }
+
+        withTables(excludeSettings = TestDB.ALL - TestDB.ALL_H2_V2, tester) {
+            val result = connection().metadata {
+                columns(tester)[tester].orEmpty()
+            }
+            assertEquals(tester.amount.nameInDatabaseCase(), result.single().name)
         }
     }
 
