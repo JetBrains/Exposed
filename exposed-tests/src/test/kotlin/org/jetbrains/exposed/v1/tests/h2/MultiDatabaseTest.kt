@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.experimental.newSuspendedTrans
 import org.jetbrains.exposed.v1.jdbc.transactions.experimental.withSuspendTransaction
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.tests.TestDB
+import org.jetbrains.exposed.v1.tests.currentDialectTest
 import org.jetbrains.exposed.v1.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.tests.shared.assertEquals
 import org.jetbrains.exposed.v1.tests.shared.assertFalse
@@ -328,6 +329,41 @@ class MultiDatabaseTest {
             transaction(h2) {
                 val sql = DMLTestsData.Cities.selectAll().forUpdate().prepareSQL(this)
                 assertTrue("FOR UPDATE" in sql, "Row lock was dropped from: $sql")
+            }
+        } finally {
+            TransactionManager.closeAndUnregister(h2)
+            TransactionManager.closeAndUnregister(sqlite)
+        }
+    }
+
+    @Test
+    fun testDialectModeIsNotResolvedWithAnotherDatabasesDialect() {
+        val h2 = Database.connect(
+            url = "jdbc:h2:mem:metadata_mode_owner;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
+            driver = "org.h2.Driver",
+        )
+        val sqlite = Database.connect(
+            url = "jdbc:sqlite:file:metadata_mode_other?mode=memory&cache=shared",
+            driver = "org.sqlite.JDBC",
+        )
+
+        try {
+            transaction(sqlite) {
+                // `dialectMode` is lazy, so this first read sets its value for the life of `h2`
+                h2.dialectMode
+            }
+            assertEquals("PostgreSQL", h2.dialectMode, "H2 database resolves its mode with the SQLite dialect")
+
+            transaction(h2) {
+                assertEquals(
+                    H2Dialect.H2CompatibilityMode.PostgreSQL,
+                    (currentDialectTest as H2Dialect).h2Mode,
+                    "H2 dialect doesn't use the PostgreSQL compatibility mode"
+                )
+            }
+
+            transaction(h2) {
+                assertNull(sqlite.dialectMode, "SQLite database resolves its mode with the H2 dialect")
             }
         } finally {
             TransactionManager.closeAndUnregister(h2)
