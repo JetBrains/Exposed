@@ -24,6 +24,7 @@ import org.jetbrains.exposed.v1.tests.shared.dml.DMLTestsData
 import org.jetbrains.exposed.v1.tests.shared.expectException
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -38,6 +39,24 @@ class MysqlTests : DatabaseTestsBase() {
                     it.getString(1)
                 }.isNullOrEmpty()
             )
+        }
+    }
+
+    @Test
+    fun testBacktickInCatalogNameDoesNotAlterUseStatement() {
+        val tester = object : Table("test_probe") {
+            val amount = integer("amount")
+        }
+
+        withTables(excludeSettings = TestDB.ALL - TestDB.ALL_MYSQL_MARIADB, tester) {
+            val catalog = connection.catalog
+            val injected = "`$catalog`; DROP TABLE ${tester.nameInDatabaseCase()}; `x`"
+
+            // implementation of the setter ignores any driver errors
+            connection.catalog = injected
+
+            assertEquals(catalog, connection.catalog, "A catalog name with backticks must not switch the catalog")
+            assertEquals(0L, tester.selectAll().count(), "A catalog name with backticks must not run another statement")
         }
     }
 

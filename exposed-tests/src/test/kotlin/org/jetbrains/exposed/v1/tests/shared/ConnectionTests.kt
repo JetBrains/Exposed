@@ -135,8 +135,8 @@ class ConnectionTests : DatabaseTestsBase() {
             override val primaryKey = PrimaryKey(amount)
         }
 
-        // SQLite's driver throws for any table that doesn't exist, so a missing table can't be looked up in this case
-        withTables(excludeSettings = listOf(TestDB.SQLITE), tester) {
+        // SQLite's and MySQL 5's drivers throw for any table that doesn't exist, so a missing table can't be looked up in this case
+        withTables(excludeSettings = listOf(TestDB.SQLITE, TestDB.MYSQL_V5), tester) {
             val missing = Table("missing' OR 1=1 -- ")
             val result = connection.metadata {
                 existingPrimaryKeys(missing)[missing]

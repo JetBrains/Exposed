@@ -114,8 +114,9 @@ internal open class MySQLMetadata : MetadataProvider(MySQLPropertyProvider(), My
 
     override fun setCatalog(value: String): String {
         // A database name can't be a bound parameter, so it is quoted as an identifier unless it already is detected as one.
-        // This is identical to what the MySQL JDBC driver does at its source.
-        val isQuoted = value.length > 1 && value.startsWith('`') && value.endsWith('`')
+        // Identical to what the Connector/J driver does: only counts a value as quoted if every backtick inside it is doubled.
+        val isQuoted = value.length > 1 && value.startsWith('`') && value.endsWith('`') &&
+            !value.substring(1, value.length - 1).replace("``", "").contains('`')
         val identifier = if (isQuoted) value else "`${value.replace("`", "``")}`"
         return "USE $identifier"
     }
