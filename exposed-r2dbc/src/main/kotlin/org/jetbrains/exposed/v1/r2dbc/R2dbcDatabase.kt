@@ -9,6 +9,7 @@ import org.jetbrains.exposed.v1.core.DatabaseApi
 import org.jetbrains.exposed.v1.core.InternalApi
 import org.jetbrains.exposed.v1.core.Version
 import org.jetbrains.exposed.v1.core.statements.api.IdentifierManagerApi
+import org.jetbrains.exposed.v1.core.transactions.TransactionsHolderProvider
 import org.jetbrains.exposed.v1.core.vendors.*
 import org.jetbrains.exposed.v1.r2dbc.statements.R2dbcConnectionImpl
 import org.jetbrains.exposed.v1.r2dbc.statements.api.R2dbcExposedConnection
@@ -31,11 +32,12 @@ class R2dbcDatabase private constructor(
 ) : DatabaseApi(resolvedVendor, config) {
     /**
      * Calls the specified function [body] with an [R2dbcExposedDatabaseMetadata] implementation as its receiver and
-     * returns the retrieved metadata from the database as a result. If called outside a transaction block, a
-     * temporary connection is instantiated to call [body] before being closed.
+     * returns the retrieved metadata from the database as a result. If called outside a transaction block of this database,
+     * a temporary connection is instantiated to call [body] before being closed.
      */
     internal suspend fun <T> metadata(body: suspend R2dbcExposedDatabaseMetadata.() -> T): T {
-        val transaction = TransactionManager.currentOrNull()
+        @OptIn(InternalApi::class)
+        val transaction = TransactionsHolderProvider.holder.getTransactionOrNull(this) as? R2dbcTransaction
         return if (transaction == null) {
             val connection = connector()
             try {

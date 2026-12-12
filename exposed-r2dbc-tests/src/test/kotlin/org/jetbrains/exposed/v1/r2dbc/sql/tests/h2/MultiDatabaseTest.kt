@@ -1,5 +1,11 @@
 package org.jetbrains.exposed.v1.r2dbc.sql.tests.h2
 
+import io.r2dbc.spi.Connection
+import io.r2dbc.spi.ConnectionFactories
+import io.r2dbc.spi.ConnectionFactory
+import io.r2dbc.spi.ConnectionFactoryMetadata
+import io.r2dbc.spi.ConnectionFactoryOptions
+import io.r2dbc.spi.ConnectionMetadata
 import io.r2dbc.spi.IsolationLevel
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -12,9 +18,11 @@ import kotlinx.coroutines.invoke
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import org.jetbrains.exposed.v1.core.vendors.H2Dialect
 import org.jetbrains.exposed.v1.r2dbc.*
 import org.jetbrains.exposed.v1.r2dbc.sql.tests.shared.dml.DMLTestsData
 import org.jetbrains.exposed.v1.r2dbc.tests.TestDB
+import org.jetbrains.exposed.v1.r2dbc.tests.currentDialectTest
 import org.jetbrains.exposed.v1.r2dbc.tests.getInt
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEquals
@@ -26,8 +34,11 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.reactivestreams.Publisher
+import reactor.core.publisher.Mono
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 class MultiDatabaseTest {
@@ -316,5 +327,74 @@ class MultiDatabaseTest {
             }
         }
         TransactionManager.defaultDatabase = null
+    }
+
+    @Test
+    fun testMetadataIsNotReadThroughAnotherDatabasesTransaction() = runTest {
+        val otherVersion = "99.0"
+        val h2 = R2dbcDatabase.connect("r2dbc:h2:mem:///metadata_owner;DB_CLOSE_DELAY=-1;")
+        val other = R2dbcDatabase.connect(
+            VersionReportingConnectionFactory("r2dbc:h2:mem:///metadata_other;DB_CLOSE_DELAY=-1;", otherVersion),
+            R2dbcDatabaseConfig.Builder().apply { explicitDialect = H2Dialect() }
+        )
+
+        try {
+            suspendTransaction(other) {
+                h2.fullVersion // first read of H2's version happens while OTHER's transaction is current/active
+            }
+
+            assertNotEquals(otherVersion, h2.fullVersion, "Database resolved the version of another database")
+        } finally {
+            TransactionManager.closeAndUnregister(h2)
+            TransactionManager.closeAndUnregister(other)
+        }
+    }
+
+    // Connects to H2, but reports specified [version] as the database version, so metadata read through it can be identified
+    private class VersionReportingConnectionFactory(url: String, private val version: String) : ConnectionFactory {
+        private val delegate = ConnectionFactories.get(url)
+
+        override fun create(): Publisher<out Connection> = Mono.from(delegate.create()).map { connection ->
+            object : Connection by connection {
+                override fun getMetadata(): ConnectionMetadata = object : ConnectionMetadata {
+                    override fun getDatabaseProductName(): String = connection.metadata.databaseProductName
+
+                    override fun getDatabaseVersion(): String = version
+                }
+            }
+        }
+
+        override fun getMetadata(): ConnectionFactoryMetadata = delegate.metadata
+    }
+
+    @Test
+    fun testDialectModeIsNotResolvedWithAnotherDatabasesDialect() = runTest {
+        // Options with an H2 driver but no database name, so the mode is read from the database instead of its URL
+        val h2 = R2dbcDatabase.connect(
+            ConnectionFactories.get("r2dbc:h2:mem:///metadata_mode_owner;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;"),
+            R2dbcDatabaseConfig.Builder().apply {
+                connectionFactoryOptions { option(ConnectionFactoryOptions.DRIVER, "h2") }
+            }
+        )
+        val other = R2dbcDatabase.connect("r2dbc:h2:mem:///metadata_mode_other;MODE=MySQL;DB_CLOSE_DELAY=-1;")
+
+        try {
+            suspendTransaction(other) {
+                // `dialectMode` is lazy, so this first read sets its value for the life of `h2`
+                h2.dialectMode
+            }
+            assertEquals("PostgreSQL", h2.dialectMode, "H2 database resolves its mode with another database's connection")
+
+            suspendTransaction(h2) {
+                assertEquals(
+                    H2Dialect.H2CompatibilityMode.PostgreSQL,
+                    (currentDialectTest as H2Dialect).h2Mode,
+                    "H2 dialect doesn't use the PostgreSQL compatibility mode"
+                )
+            }
+        } finally {
+            TransactionManager.closeAndUnregister(h2)
+            TransactionManager.closeAndUnregister(other)
+        }
     }
 }
