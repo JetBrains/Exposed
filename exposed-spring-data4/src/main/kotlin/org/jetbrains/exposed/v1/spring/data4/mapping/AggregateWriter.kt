@@ -15,6 +15,7 @@ import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.springframework.dao.InvalidDataAccessApiUsageException
@@ -34,11 +35,14 @@ import kotlin.reflect.jvm.jvmErasure
  * - **to-one references** (a [reference type][isReferenceType] in a foreign key column, e.g. `customer: Customer`): [dbValue] stores
  *   the key of the referenced object. The referenced row itself is never written, so a referenced entity must be saved before.
  * - **owned to-many rows** ([OwnedRelation], inferred or annotated with `@ExposedCollection`, see [ExposedMappings.relationFor]): [syncCollections] makes the rows
- *   of the relation match the collection. Many-to-many relations are only read, so they are ignored here.
+ *   of the relation match the collection.
+ * - **many-to-many rows** ([JoinRelation]): [syncCollections] makes the rows of the join table link the row of the object to the elements
+ *   of the collection. The rows of the elements are never written, so an element must be saved before.
  *
  * There is no delete cascade in the application. An owned row that is removed from its collection is deleted alone, and so is a
  * parent deleted by the repository. The rows that reference the deleted row follow the `onDelete` rule of their foreign key
- * (`CASCADE` deletes them, `RESTRICT` makes the delete fail). The foreign key of an owned relation must declare that rule.
+ * (`CASCADE` deletes them, `RESTRICT` makes the delete fail). The foreign key of an owned relation, and the foreign key of a join table
+ * to the table of the object, must declare that rule.
  *
  * The element type of an owned collection can't have a `@Version` property. Only the row of the entity of a repository has a version.
  * The repository writes that row on every save, so its version check covers the owned rows.
@@ -58,23 +62,10 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         runCatching { type.kotlin.memberProperties.associate { it.name to it.returnType } }.getOrDefault(emptyMap())
 
     private inner class Reference(val property: ExposedPersistentProperty, val referee: Column<Any?>, val target: Class<*>) {
-        private val refereeTable = referee.table
-        private val isEntity = refereeTable is IdTable<*> && referee == refereeTable.id && mappings.isEntityOf(refereeTable, target)
-        private val idIsPrimitive = isEntity && mappings.persistentEntity(target).idProperty?.type?.isPrimitive == true
+        private val readKey = keyReader(target, referee)
 
         /** The key of the referenced object [value]. Fails if it has none, because the referenced row is not written here. */
-        fun key(value: Any): Any {
-            val key = if (isEntity) {
-                val metadata = mappings.resolver(refereeTable as IdTable<*>, target).metadata
-                metadata.valueOf(value, metadata.idProperty)?.takeUnless { idIsPrimitive && it is Number && it.toLong() == 0L }
-            } else {
-                mappings.writer(refereeTable, target).columnValue(value, referee)
-            }
-            return key ?: throw InvalidDataAccessApiUsageException(
-                "${type.simpleName}.${property.name} holds a ${target.simpleName} that has no ${if (isEntity) "id" else "value for '${referee.name}'"}. " +
-                    "Save it with its own repository first: save does not write referenced entities"
-            )
-        }
+        fun key(value: Any): Any = readKey?.invoke(value) ?: throw unsaved(property, target, referee)
     }
 
     private class OwnedCollection(
@@ -83,6 +74,9 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         val element: Class<*>,
         val writer: AggregateWriter,
     )
+
+    /** A many-to-many collection. [key] gives the key of an element that the join table stores, and fails for an element without one. */
+    private class JoinCollection(val property: ExposedPersistentProperty, val relation: JoinRelation, val key: (Any) -> Any)
 
     /** The to-many relations of the type, annotated or inferred (see [ExposedMappings.relationFor]). */
     private val relations: Map<ExposedPersistentProperty, ToManyRelation> = entity
@@ -102,7 +96,6 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         property.name to Reference(property, referee as Column<Any?>, target)
     }.toMap()
 
-    // many-to-many relations are only read, so only owned ones are written
     private val collections: List<OwnedCollection> = relations.mapNotNull { (property, relation) ->
         if (relation !is OwnedRelation) return@mapNotNull null
         val where = "${type.simpleName}.${property.name}"
@@ -111,6 +104,60 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         requireNoEntityOnlyAnnotation(element, where)
         requireDeleteRule(relation, where)
         OwnedCollection(property, relation, element, mappings.writer(relation.table, element))
+    }
+
+    private val joins: List<JoinCollection> = relations.mapNotNull { (property, relation) ->
+        if (relation !is JoinRelation) return@mapNotNull null
+        val where = "${type.simpleName}.${property.name}"
+        val elementType = requireNotNull(propertyTypes[property.name]) { "$where has no Kotlin type" }
+        val element = collectionElement(elementType, where).first
+        requireDeleteRule(relation, where)
+        requireOnlyKeysRequired(relation, where)
+        val referee = relation.referee
+        val readKey = requireNotNull(keyReader(element, referee)) {
+            "$where: ${element.simpleName} has no property for the column '${referee.name}' of ${referee.table.tableName}, " +
+                "which the join table references. The repository needs it to write the links"
+        }
+        JoinCollection(property, relation) { target -> readKey(target) ?: throw unsaved(property, element, referee) }
+    }
+
+    /**
+     * Reads the value of [column] from an object of [target], a type that is read from the table of [column].
+     * `null` if [target] has no property for the column. The reader gives `null` for a primitive id that is zero, like the id of a new entity.
+     */
+    private fun keyReader(target: Class<*>, column: Column<*>): ((Any) -> Any?)? {
+        val properties = runCatching { mappings.persistentEntity(target) }.getOrNull() ?: return null
+        val isId = (column.table as? IdTable<*>)?.id == column
+        val property = properties.idProperty?.takeIf { isId }
+            ?: properties.firstOrNull { runCatching { columnFor(column.table, target, it.name) }.getOrNull() == column }
+            ?: return null
+        val zeroIsNoKey = isId && property.type.isPrimitive
+        return { obj -> properties.getPropertyAccessor(obj).getProperty(property)?.takeUnless { zeroIsNoKey && it is Number && it.toLong() == 0L } }
+    }
+
+    private fun unsaved(property: ExposedPersistentProperty, target: Class<*>, key: Column<*>): InvalidDataAccessApiUsageException {
+        val missing = if ((key.table as? IdTable<*>)?.id == key) "id" else "value for '${key.name}'"
+        return InvalidDataAccessApiUsageException(
+            "${type.simpleName}.${property.name} holds a ${target.simpleName} that has no $missing. " +
+                "Save it with its own repository first: save does not write referenced entities"
+        )
+    }
+
+    /**
+     * Fails if the join table of [relation], the relation of the collection [where], has a column besides its two keys
+     * that an insert must set: the repository has no value for it.
+     */
+    private fun requireOnlyKeysRequired(relation: JoinRelation, where: String) {
+        val required = relation.table.columns.firstOrNull { column ->
+            column != relation.foreignKey && column != relation.targetKey &&
+                !column.columnType.nullable && !column.columnType.isAutoInc &&
+                column.defaultValueFun == null && column.defaultValueInDb() == null && !column.isDatabaseGenerated()
+        } ?: return
+        throw IllegalArgumentException(
+            "$where: the join table ${relation.table.tableName} has the column '${required.name}', which is required and has no default. " +
+                "The repository writes only the two keys of a link. Give the column a default, " +
+                "or map the rows of ${relation.table::class.simpleName} as the elements of an owned collection"
+        )
     }
 
     /**
@@ -149,24 +196,71 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         return dbValue(property.name, entity.getPropertyAccessor(obj).getProperty(property))
     }
 
+    /** Fails if a many-to-many collection of [obj] holds an element without a key. Call it before the row of [obj] is written. */
+    fun requireSavedElements(obj: Any) {
+        joins.forEach { join -> elementsOf(obj, join.property).forEach { join.key(it) } }
+    }
+
     /**
-     * Makes the owned to-many rows of every relation match the collections of [obj], which is stored in a row whose key values
-     * come from [keyOf], or from [obj] itself if [keyOf] returns `null`. If the row [isNew], it has no owned rows yet, so none are selected.
+     * Makes the rows of every to-many relation match the collections of [obj]: the owned rows, and the rows of the join tables.
+     * [obj] is stored in a row whose key values come from [keyOf], or from [obj] itself if [keyOf] returns `null`.
+     * If the row [isNew], it has no such rows yet, so none are selected.
      */
     fun syncCollections(obj: Any, isNew: Boolean, keyOf: (Column<*>) -> Any? = { null }): Any {
-        if (collections.isEmpty()) return obj
+        if (collections.isEmpty() && joins.isEmpty()) return obj
+        fun parentKey(relation: ToManyRelation, property: ExposedPersistentProperty): Any {
+            val key = keyOf(relation.parentKey)?.unwrapEntityId() ?: columnValue(obj, relation.parentKey)?.unwrapEntityId()
+            return requireNotNull(key) { "${type.simpleName} has no value for ${relation.parentKey.name}, its ${property.name} can't be saved" }
+        }
         var result = obj
         collections.forEach { collection ->
-            val key = keyOf(collection.relation.parentKey)?.unwrapEntityId() ?: columnValue(obj, collection.relation.parentKey)?.unwrapEntityId()
             val elements = entity.getPropertyAccessor(result).getProperty(collection.property) as Iterable<*>?
-            val parentKey = requireNotNull(key) {
-                "${type.simpleName} has no value for ${collection.relation.parentKey.name}, its ${collection.property.name} can't be saved"
-            }
-            val savedElements = collection.writer.sync(collection.relation, parentKey, elements?.filterNotNull().orEmpty(), isNew)
+            val savedElements = collection.writer.sync(
+                collection.relation,
+                parentKey(collection.relation, collection.property),
+                elements?.filterNotNull().orEmpty(),
+                isNew,
+            )
             val value = if (elements is Set<*>) savedElements.toSet() else savedElements
             result = entity.getPropertyAccessor(result).apply { setProperty(collection.property, value) }.bean
         }
+        joins.forEach { join -> syncLinks(join, parentKey(join.relation, join.property), elementsOf(obj, join.property), isNew) }
         return result
+    }
+
+    private fun elementsOf(obj: Any, property: ExposedPersistentProperty): List<Any> =
+        (entity.getPropertyAccessor(obj).getProperty(property) as Iterable<*>?)?.filterNotNull().orEmpty()
+
+    /**
+     * Makes the rows of the join table of [join] link the parent with the key [parentKey] to the [targets], each of them once.
+     * The rows of the targets are not written.
+     */
+    private fun syncLinks(join: JoinCollection, parentKey: Any, targets: List<Any>, parentIsNew: Boolean) {
+        val links = join.relation.table
+        val foreignKey = join.relation.foreignKey
+        val targetKey = join.relation.targetKey
+        val parent = foreignKey.toDbValue(parentKey)
+        val desired = targets.map { join.key(it).unwrapEntityId() }.distinct()
+        val existing = if (parentIsNew) {
+            emptySet()
+        } else {
+            links.select(targetKey).where { foreignKey eq parent }.mapNotNull { it[targetKey].unwrapEntityId() }.toSet()
+        }
+        (existing - desired.toSet()).chunked(IN_LIST_CHUNK_SIZE).forEach { chunk ->
+            links.deleteWhere { (foreignKey eq parent) and (targetKey inList chunk.map { targetKey.toDbValue(it) }) }
+        }
+        val missing = desired.filterNot { it in existing }
+        if (missing.size == 1) {
+            links.insert {
+                it[foreignKey] = parent
+                it[targetKey] = targetKey.toDbValue(missing.single())
+            }
+        } else if (missing.isNotEmpty()) {
+            links.batchInsert(missing, shouldReturnGeneratedValues = false) {
+                this[foreignKey] = parent
+                this[targetKey] = targetKey.toDbValue(it)
+            }
+        }
     }
 
     /** Makes the rows of [relation] (stored in [table]) of the parent with the key [parentKey] match [elements]. */
@@ -258,7 +352,7 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         existing: List<ResultRow>,
         desired: List<Pair<Any, Map<Column<Any?>, Any?>>>,
     ): List<Any> {
-        check(collections.isEmpty()) {
+        check(collections.isEmpty() && joins.isEmpty()) {
             "The rows of ${table.tableName} have no primary key mapped by ${type.simpleName}, so its to-many properties can't be saved"
         }
         val compared = (columns.values + foreignKey).distinct()

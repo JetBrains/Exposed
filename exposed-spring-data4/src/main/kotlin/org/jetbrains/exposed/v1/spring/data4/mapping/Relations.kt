@@ -165,7 +165,8 @@ private val ForeignKeyConstraint.parentColumn: Column<*> get() = references.valu
 
 /** `Table.property`, the Kotlin names of the table object and the column, as used in [ExposedCollection]. */
 internal fun kotlinName(column: Column<*>): String {
-    val property = TableColumns.of(column.table).columns.entries.firstOrNull { it.value === column }?.key ?: column.name
+    // compared by equality: the column of a nullable foreign key is not the instance that the constraint holds
+    val property = TableColumns.of(column.table).columns.entries.firstOrNull { it.value == column }?.key ?: column.name
     return "${column.table::class.simpleName}.$property"
 }
 

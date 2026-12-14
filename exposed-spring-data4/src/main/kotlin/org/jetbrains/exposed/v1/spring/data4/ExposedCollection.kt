@@ -20,8 +20,8 @@ import kotlin.reflect.KClass
  *
  * ```kotlin
  * object Transfers : LongIdTable("transfers") {
- *     val from = reference("from_id", Accounts)
- *     val to = reference("to_id", Accounts)
+ *     val from = reference("from_id", Accounts, onDelete = ReferenceOption.CASCADE)
+ *     val to = reference("to_id", Accounts, onDelete = ReferenceOption.CASCADE)
  *     val amount = long("amount")
  * }
  *
@@ -34,25 +34,30 @@ import kotlin.reflect.KClass
  *
  * The relation is one of two kinds:
  *
- * - Without [targetProperty], the rows of [table] are the elements and are **owned** by the parent (one-to-many). They are loaded
- *   with the parent. Saving the parent inserts, updates and deletes them to match the collection.
- * - With [targetProperty], [table] is a join table (many-to-many). The elements are the rows referenced by its foreign key column [targetProperty].
- *   These rows and the rows of [table] are only loaded, never written.
+ * - Without [targetProperty]: one-to-many. The rows of [table] are the elements, and the parent **owns** them. They are loaded
+ *   with the parent. A save of the parent inserts, updates and deletes them to match the collection.
+ * - With [targetProperty]: many-to-many. [table] is a join table. The elements are the rows that its foreign key column
+ *   [targetProperty] references. A save of the parent inserts and deletes rows of [table] to match the collection.
+ *   It doesn't write the elements. Save an element with its own repository before you add it, otherwise the save fails.
  *
- * Entity callbacks, lifecycle events and auditing run only for the entity of the repository, not for the elements of its collections.
- * Repository creation fails if the element type of an owned collection has one of these annotations:
- *
- * - `@Version`. The `@Version` of the parent covers the owned rows, because every save writes the parent row.
- * - `@CreatedDate`, `@CreatedBy`, `@LastModifiedDate` or `@LastModifiedBy`.
- *
- * Deleting the parent deletes only the parent row. The rows of [table] follow the `onDelete` rule of their foreign key:
+ * A delete of the parent deletes only the parent row. The rows of [table] follow the `onDelete` rule of their foreign key
+ * to the owning table:
  *
  * - `CASCADE`: the database deletes them with the parent.
  * - `RESTRICT` or `NO_ACTION`: the delete of a parent that has rows fails.
  * - `SET_NULL`: the rows stay, without a parent.
  *
- * The foreign key of an owned relation must declare the rule, for example
- * `reference("order_id", Orders, onDelete = ReferenceOption.CASCADE)`. Repository creation fails without it.
+ * Entity callbacks, lifecycle events and auditing run only for the entity of the repository, not for the elements of its collections.
+ *
+ * Repository creation fails for a collection of the entity in these cases:
+ *
+ * - The foreign key of [table] to the owning table declares no `onDelete` rule. Declare one, for example
+ *   `reference("order_id", Orders, onDelete = ReferenceOption.CASCADE)`.
+ * - The element type of a one-to-many collection has a `@Version`, `@CreatedDate`, `@CreatedBy`, `@LastModifiedDate` or
+ *   `@LastModifiedBy` property. The `@Version` of the parent covers the owned rows, because every save writes the parent row.
+ * - A join table has a required column without a default besides its two foreign keys. Map the rows of the join table as
+ *   the elements of a one-to-many collection instead.
+ * - The element type of a many-to-many collection has no property for the key that the join table references.
  *
  * [property] and [targetProperty] are Kotlin property names of columns of the [table] object (for example `"order"`), not
  * database column names (`"order_id"`). If [table] has exactly one foreign key to the owning table, [property] can stay empty.

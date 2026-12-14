@@ -194,16 +194,17 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
-    fun testSaveDoesNotWriteJoinRows() {
-        val gift = newTag("gift")
-        val saved = shops.save(Shop(name = "Pens", orders = listOf(ShopOrder(number = "A-1", tags = setOf(Tag(gift.value, "gift"), Tag(name = "new"))))))
-        assertEquals(0, ShopOrderTags.selectAll().count())
-        assertEquals(1, Tags.selectAll().count())
+    fun testSaveWritesTheLinksOfANestedManyToManyCollection() {
+        val gift = Tag(newTag("gift").value, "gift")
+        val urgent = Tag(newTag("urgent").value, "urgent")
+        val saved = shops.save(Shop(name = "Pens", orders = listOf(ShopOrder(number = "A-1", tags = setOf(gift, urgent)))))
+        assertEquals(setOf(gift, urgent), shops.findById(saved.id!!).get().orders.single().tags)
 
-        tag(EntityID(saved.orders.single().id!!, ShopOrders), gift)
-        val loaded = shops.findById(saved.id!!).get()
-        shops.save(loaded.copy(orders = listOf(loaded.orders.single().copy(tags = emptySet()))))
-        assertEquals(setOf("gift"), shops.findById(saved.id).get().orders.single().tags.map { it.name }.toSet())
+        shops.save(saved.copy(orders = listOf(saved.orders.single().copy(tags = setOf(urgent)))))
+
+        assertEquals(setOf(urgent), shops.findById(saved.id).get().orders.single().tags)
+        // the tags themselves are not written
+        assertEquals(2, Tags.selectAll().count())
     }
 
     // ---- deleting: parent rows only, children follow the foreign key's ON DELETE ----
@@ -561,6 +562,33 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testJoinTableWithoutOnDeleteRuleFailsAtCreation() {
+        val messages = creationFailure(BoardRepository::class.java, UnruledBoardTags)
+        assertMentions(messages, "Board.tags: the foreign key UnruledBoardTags.board has no onDelete rule")
+    }
+
+    @Test
+    fun testJoinTableWithRequiredColumnFailsAtCreation() {
+        val messages = creationFailure(BoardRepository::class.java, RankedBoardTags)
+        assertMentions(
+            messages,
+            "Board.tags: the join table inferred_ranked_board_tags has the column 'rank', which is required and has no default. " +
+                "The repository writes only the two keys of a link. Give the column a default, " +
+                "or map the rows of RankedBoardTags as the elements of an owned collection",
+        )
+    }
+
+    @Test
+    fun testManyToManyElementWithoutKeyFailsAtCreation() {
+        val messages = creationFailure(TagNameBoardRepository::class.java, BoardFeaturedTags)
+        assertMentions(
+            messages,
+            "TagNameBoard.tags: TagName has no property for the column 'id' of tags, which the join table references. " +
+                "The repository needs it to write the links",
+        )
+    }
+
+    @Test
     fun testVersionOnOwnedElementFailsAtCreation() {
         val messages = creationFailure(VersionedLineInvoiceRepository::class.java, InvoiceLines)
         assertMentions(
@@ -646,14 +674,14 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
 
     /** A join table with two foreign keys to [Tags], so `Board.tags` needs a target. */
     object BoardTagLinks : Table("inferred_board_tag_links") {
-        val board = reference("board_id", Boards)
-        val primary = reference("primary_tag_id", Tags)
-        val secondary = reference("secondary_tag_id", Tags)
+        val board = reference("board_id", Boards, onDelete = ReferenceOption.CASCADE)
+        val primary = optReference("primary_tag_id", Tags)
+        val secondary = optReference("secondary_tag_id", Tags)
     }
 
     /** A second join table from [Boards] to [Tags], with a single target. */
     object BoardFeaturedTags : Table("inferred_board_featured_tags") {
-        val board = reference("board_id", Boards)
+        val board = reference("board_id", Boards, onDelete = ReferenceOption.CASCADE)
         val tag = reference("tag_id", Tags)
     }
 
@@ -673,6 +701,26 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
 
     @ExposedRepository(table = Boards::class)
     interface BoardRepository : ExposedCrudRepository<Board, Long>
+
+    /** Its foreign key to [Boards] declares no `onDelete` rule. */
+    object UnruledBoardTags : Table("inferred_unruled_board_tags") {
+        val board = reference("board_id", Boards)
+        val tag = reference("tag_id", Tags)
+    }
+
+    /** Has a column besides the two keys that the repository has no value for. */
+    object RankedBoardTags : Table("inferred_ranked_board_tags") {
+        val board = reference("board_id", Boards, onDelete = ReferenceOption.CASCADE)
+        val tag = reference("tag_id", Tags)
+        val rank = integer("rank")
+    }
+
+    data class TagName(val name: String)
+
+    data class TagNameBoard(val id: Long? = null, val name: String, val tags: Set<TagName> = emptySet())
+
+    @ExposedRepository(table = Boards::class)
+    interface TagNameBoardRepository : ExposedCrudRepository<TagNameBoard, Long>
 
     @ExposedRepository(table = Boards::class)
     interface PrimaryTagBoardRepository : ExposedCrudRepository<PrimaryTagBoard, Long>

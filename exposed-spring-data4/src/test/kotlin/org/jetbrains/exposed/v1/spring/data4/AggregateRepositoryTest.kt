@@ -53,6 +53,9 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     lateinit var countries: CountryRepository
 
     @Autowired
+    lateinit var labels: LabelRepository
+
+    @Autowired
     lateinit var staff: StaffRepository
 
     @BeforeEach
@@ -243,7 +246,9 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
         val statements = captureSql { assertEquals(saved, purchases.save(saved)) }
 
-        assertEquals(listOf("UPDATE PURCHASES", "SELECT PURCHASE_LINES", "SELECT PURCHASE_NOTES"), statements.map(::statementAndTable)) {
+        // one SELECT per collection finds what changed, and nothing did
+        val expected = listOf("UPDATE PURCHASES", "SELECT PURCHASE_LINES", "SELECT PURCHASE_NOTES", "SELECT PURCHASE_LABELS")
+        assertEquals(expected, statements.map(::statementAndTable)) {
             statements.joinToString("\n")
         }
     }
@@ -413,25 +418,51 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
         assertEquals(listOf<Class<*>>(Purchase::class.java), converted.map { it.javaClass })
     }
 
-    // ---- many-to-many rows are only read ----
+    // ---- many-to-many: the rows of the join table are written, the target rows are not ----
 
     @Test
-    fun testManyToManyIsLoadedButNotWritten() {
-        val first = purchases.save(purchase("first", buyer("Ann")))
-        val second = purchases.save(purchase("second", first.buyer))
-        label(first, "urgent")
-        label(first, "gift")
-        label(second, "urgent")
+    fun testSaveWritesTheLinksOfAManyToManyCollection() {
+        val (urgent, gift, sale) = labels.saveAll(listOf(Label(name = "urgent"), Label(name = "gift"), Label(name = "sale")))
+        val ann = buyer("Ann")
+        val first = purchases.save(purchase("first", ann).copy(labels = setOf(urgent, gift)))
+        val second = purchases.save(purchase("second", ann).copy(labels = setOf(urgent)))
+        assertEquals(setOf(urgent, gift), purchases.findById(first.id!!).get().labels)
 
-        val loaded = purchases.findById(first.id!!).get()
-        assertEquals(setOf("urgent", "gift"), loaded.labels.map { it.name }.toSet())
+        // gift stays, urgent goes, sale comes
+        val statements = captureSql { purchases.save(first.copy(labels = setOf(gift.copy(name = "changed"), sale))) }
 
-        purchases.save(loaded.copy(labels = emptySet()))
-        assertEquals(3, PurchaseLabels.selectAll().count())
+        assertEquals(setOf(gift, sale), purchases.findById(first.id!!).get().labels)
+        assertEquals(setOf(urgent), purchases.findById(second.id!!).get().labels)
         assertEquals(
-            listOf(requireNotNull(first.id), requireNotNull(second.id)),
-            purchases.findByLabelsName("urgent").mapNotNull { it.id }.sorted(),
+            listOf("SELECT PURCHASE_LABELS", "DELETE PURCHASE_LABELS", "INSERT PURCHASE_LABELS"),
+            statements.map(::statementAndTable).filter { "LABELS" in it },
+        ) { statements.joinToString("\n") }
+        // the labels themselves are not written
+        assertEquals(listOf("urgent", "gift", "sale"), labels.findAll().map { it.name })
+    }
+
+    @Test
+    fun testSaveOfUnchangedLinksWritesNothing() {
+        val urgent = labels.save(Label(name = "urgent"))
+        val saved = purchases.save(purchase("first", buyer("Ann")).copy(labels = setOf(urgent)))
+
+        val statements = captureSql { purchases.save(saved) }
+
+        assertEquals(listOf("SELECT PURCHASE_LABELS"), statements.map(::statementAndTable).filter { "LABELS" in it }) { statements.joinToString("\n") }
+    }
+
+    @Test
+    fun testSaveWithANewElementOfAManyToManyCollectionFails() {
+        val ann = buyer("Ann")
+        val exception = assertThrows<InvalidDataAccessApiUsageException> {
+            purchases.save(purchase("first", ann).copy(labels = setOf(Label(name = "urgent"))))
+        }
+
+        assertEquals(
+            "Purchase.labels holds a Label that has no id. Save it with its own repository first: save does not write referenced entities",
+            exception.message,
         )
+        assertEquals(0L, labels.count())
     }
 
     // ---- derived queries ----
@@ -615,6 +646,9 @@ interface BuyerRepository : ExposedCrudRepository<Buyer, Long>
 
 @ExposedRepository(table = Countries::class)
 interface CountryRepository : ExposedCrudRepository<Country, Long>
+
+@ExposedRepository(table = Labels::class)
+interface LabelRepository : ExposedCrudRepository<Label, Long>
 
 @ExposedRepository(table = StaffMembers::class)
 interface StaffRepository : ExposedCrudRepository<StaffMember, Long>
