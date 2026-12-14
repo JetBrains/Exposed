@@ -172,7 +172,7 @@ class R2dbcDatabaseMetadataImpl(
                 val catalog = if (!useSchemaInsteadOfDatabase || schema == getCurrentSchema()) getDatabaseName() else schema
                 // TODO is this necessary with R2DBC? Answer is no, because all data is returned by getColumns() query below
                 // But it is temporarily left in as executeSQL block below needs to be refactored to process & emit 2 different results
-                val prefetchedColumnTypes = fetchAllColumnTypes(table.nameInDatabaseCase())
+                val prefetchedColumnTypes = fetchAllColumnTypes(table.nameInDatabaseCaseUnquoted(), schema)
                 val query = metadataProvider.getColumns(catalog, schema, table.nameInDatabaseCaseUnquoted())
 
                 @OptIn(InternalApi::class)
@@ -191,14 +191,18 @@ class R2dbcDatabaseMetadataImpl(
     }
 
     /**
-     * Returns a map of all the columns' names mapped to their type.
+     * Returns a map of all the columns' names mapped to their type, for the table [tableName] in the schema [schemaName],
+     * both as stored by the database and without quotes.
      *
      * Currently, only H2Dialect will actually return a result.
      */
-    private suspend fun fetchAllColumnTypes(tableName: String): Map<String, String> {
+    private suspend fun fetchAllColumnTypes(tableName: String, schemaName: String): Map<String, String> {
         if (currentDialect !is H2Dialect) return emptyMap()
 
-        return connection.executeSQL("SHOW COLUMNS FROM $tableName") { row, _ ->
+        // Names can't be bound parameters in SHOW COLUMNS, so they are written as quoted identifiers
+        fun quoted(identifier: String) = "\"${identifier.trim('"').replace("\"", "\"\"")}\""
+
+        return connection.executeSQL("SHOW COLUMNS FROM ${quoted(tableName)} FROM ${quoted(schemaName)}") { row, _ ->
             val field = row.getString("FIELD")
             val type = row.getString("TYPE")?.uppercase() ?: ""
             field?.let { it to type }
