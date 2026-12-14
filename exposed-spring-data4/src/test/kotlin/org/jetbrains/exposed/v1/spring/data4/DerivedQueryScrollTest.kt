@@ -253,6 +253,26 @@ open class DerivedQueryScrollTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testKeysetScrollWithIgnoreCaseSortUsesNormalizedValues() {
+        repository.saveAll(
+            listOf(
+                Customer(name = "Zed", email = "zed@x.io", age = 30),
+                Customer(name = "alice", email = "alice@x.io", age = 10),
+                Customer(name = "Bob", email = "bob@x.io", age = 20),
+            )
+        )
+        val sort = Sort.by(Sort.Order.asc("name").ignoreCase())
+
+        val first = repository.findWindowByAgeGreaterThan(0, ScrollPosition.keyset(), Limit.of(2), sort)
+        assertEquals(listOf("alice", "Bob"), first.content.orderedNames())
+        assertTrue(first.hasNext())
+
+        val second = repository.findWindowByAgeGreaterThan(0, first.positionAt(first.size() - 1), Limit.of(2), sort)
+        assertEquals(listOf("Zed"), second.content.orderedNames())
+        assertFalse(second.hasNext())
+    }
+
+    @Test
     fun testScrollWithOffsetAndLimitParameter() {
         seed()
         val window = repository.findWindowByAgeGreaterThan(0, ScrollPosition.offset(0), Limit.of(2), Sort.by("age"))

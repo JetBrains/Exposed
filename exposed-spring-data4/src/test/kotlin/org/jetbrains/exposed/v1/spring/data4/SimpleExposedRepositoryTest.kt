@@ -254,6 +254,21 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testFindAllSortIgnoresStringCaseWhenRequested() {
+        repository.saveAll(
+            listOf(
+                Customer(name = "Zed", email = "zed@x.io"),
+                Customer(name = "alice", email = "alice@x.io"),
+                Customer(name = "Bob", email = "bob@x.io"),
+            )
+        )
+
+        val sorted = repository.findAll(Sort.by(Sort.Order.asc("name").ignoreCase()))
+
+        assertEquals(listOf("alice", "Bob", "Zed"), sorted.map { it.name })
+    }
+
+    @Test
     fun testFindAllWithUnknownSortPropertyFails() {
         seed()
         assertThrows<Exception> { repository.findAll(Sort.by("doesNotExist")) }

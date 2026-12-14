@@ -8,6 +8,8 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.spring.data4.mapping.ProjectionResolver
 import org.jetbrains.exposed.v1.spring.data4.mapping.RowConverter
 import org.jetbrains.exposed.v1.spring.data4.mapping.nullsSortHigh
+import org.jetbrains.exposed.v1.spring.data4.mapping.sortExpression
+import org.jetbrains.exposed.v1.spring.data4.mapping.sortValue
 import org.jetbrains.exposed.v1.spring.data4.mapping.toDbValue
 import org.jetbrains.exposed.v1.spring.data4.mapping.unwrapEntityId
 import org.jetbrains.exposed.v1.spring.data4.query.ExposedQueryCreator.Companion.isStringColumn
@@ -184,32 +186,42 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
     private fun keysetPredicate(sort: Sort, position: KeysetScrollPosition): Op<Boolean> {
         val orders = sort.toList()
         val keys = position.keys
-        fun columnAndValue(order: Sort.Order): Pair<Column<Any?>, Any?> {
+        fun columnAndValue(order: Sort.Order): Triple<Column<Any?>, ExpressionWithColumnType<Any?>, Any?> {
             require(keys.containsKey(order.property)) { "Keyset position $position has no key for sort property '${order.property}'" }
             val column = metadata.requireColumn(order.property)
-            return column to column.toDbValue(keys[order.property])
+            return Triple(column, column.sortExpression(order), column.sortValue(order, keys[order.property]))
         }
         return orders.indices.map { i ->
             val equalities = orders.take(i).map { order ->
-                val (column, value) = columnAndValue(order)
-                if (value == null) column.isNull() else column eq value
+                val (column, expression, value) = columnAndValue(order)
+                if (value == null) column.isNull() else expression eq value
             }
-            val (column, value) = columnAndValue(orders[i])
-            (equalities + after(orders[i], column, value)).reduce { acc, op -> acc and op }
+            val (column, expression, value) = columnAndValue(orders[i])
+            (equalities + after(orders[i], column, expression, value)).reduce { acc, op -> acc and op }
         }.reduce { acc, op -> acc or op }
     }
 
     /** Matches the values of [column] that come strictly after [value] in [order]. */
-    private fun after(order: Sort.Order, column: Column<Any?>, value: Any?): Op<Boolean> {
+    private fun after(
+        order: Sort.Order,
+        column: Column<Any?>,
+        expression: ExpressionWithColumnType<Any?>,
+        value: Any?,
+    ): Op<Boolean> {
         val nullsFirst = order.nullHandling == Sort.NullHandling.NULLS_FIRST
         if (value == null) return if (nullsFirst) column.isNotNull() else Op.FALSE
-        val comparison: Op<Boolean> = if (order.isAscending) GreaterOp(column, column.wrap(value)) else LessOp(column, column.wrap(value))
+        val comparison: Op<Boolean> = if (order.isAscending) {
+            GreaterOp(expression, column.wrap(value))
+        } else {
+            LessOp(expression, column.wrap(value))
+        }
         // with NULLS LAST, the NULLs come after every value; SQL comparisons never match NULL, so add them explicitly
         return if (order.nullHandling == Sort.NullHandling.NULLS_LAST) comparison or column.isNull() else comparison
     }
 
     private fun keysOf(row: ResultRow, sort: Sort): Map<String, Any?> = sort.associate { order ->
-        order.property to row[metadata.requireColumn(order.property)].unwrapEntityId()
+        val column = metadata.requireColumn(order.property)
+        order.property to column.sortValue(order, row[column].unwrapEntityId())
     }
 
     private fun Query.paged(pageable: Pageable, maxResults: Int?) = apply {

@@ -2,9 +2,12 @@ package org.jetbrains.exposed.v1.spring.data4.mapping
 
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.EntityIDColumnType
+import org.jetbrains.exposed.v1.core.ExpressionWithColumnType
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.StringColumnType
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
+import org.jetbrains.exposed.v1.core.lowerCase
 import org.jetbrains.exposed.v1.core.vendors.H2Dialect
 import org.jetbrains.exposed.v1.core.vendors.OracleDialect
 import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
@@ -22,12 +25,24 @@ internal fun Column<*>.toDbValue(value: Any?): Any? {
     return EntityID(value, idColumnType.idColumn.table as IdTable<Any>)
 }
 
+@Suppress("UNCHECKED_CAST")
+internal fun Column<*>.sortExpression(order: Sort.Order): ExpressionWithColumnType<Any?> =
+    if (order.isIgnoreCase && columnType is StringColumnType) {
+        (this as Column<String?>).lowerCase() as ExpressionWithColumnType<Any?>
+    } else {
+        this as ExpressionWithColumnType<Any?>
+    }
+
+internal fun Column<*>.sortValue(order: Sort.Order, value: Any?): Any? = toDbValue(value).let {
+    if (order.isIgnoreCase && columnType is StringColumnType && it is String) it.lowercase() else it
+}
+
 internal fun Query.orderBy(sort: Sort, metadata: EntityMetadata<*, *>): Query = apply {
     sort.forEach { order ->
         val column = requireNotNull(metadata.columnFor(order.property)) {
             "Unknown sort property '${order.property}' for table ${metadata.table.tableName}"
         }
-        orderBy(column, order.toSortOrder())
+        orderBy(column.sortExpression(order), order.toSortOrder())
     }
 }
 
