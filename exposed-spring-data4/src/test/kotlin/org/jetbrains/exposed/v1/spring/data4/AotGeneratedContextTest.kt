@@ -180,7 +180,7 @@ class AotGeneratedContextTest {
     fun testGeneratedContextRunsWithAotEnabled() {
         assertTrue(aotModeDuringRefresh, "AOT mode enabled while the generated context was refreshed")
         // Not asserted: that the pre-generated CGLIB configuration class is loaded. TestCompiler's class loader is isolated
-        // from the configuration class's loader, so CGLIB may regenerate it at runtime; the native sample validates that.
+        // from the configuration class's loader, so CGLIB may regenerate it at runtime.
     }
 
     @Test
