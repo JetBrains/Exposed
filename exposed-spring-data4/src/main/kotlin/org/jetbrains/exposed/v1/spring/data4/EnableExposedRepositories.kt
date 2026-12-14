@@ -10,6 +10,30 @@ import org.springframework.data.repository.config.BootstrapMode
 import java.lang.annotation.Inherited
 import kotlin.reflect.KClass
 
+/**
+ * Enables scanning for Spring Data repositories backed by Exposed tables.
+ *
+ * Each repository interface must be annotated with [ExposedRepository]. Its configured transaction manager must be an
+ * Exposed [org.jetbrains.exposed.v1.spring7.transaction.SpringTransactionManager]; a regular JDBC or JPA transaction
+ * manager does not manage Exposed transactions. For plain Spring configuration, register an Exposed manager under the
+ * bean name selected by [transactionManagerRef], which defaults to `transactionManager`. The Spring Boot 4 Data starter's
+ * auto-configured repositories use `springTransactionManager` directly (the starter also exposes a `transactionManager`
+ * alias for manual configuration).
+ *
+ * If neither [value] nor [basePackages] or [basePackageClasses] are set, Spring Data scans the package of the class
+ * annotated with this annotation and its subpackages. Use the filters to narrow or customize that scan.
+ *
+ * @property value Alias for [basePackages].
+ * @property basePackages Packages to scan for repository interfaces.
+ * @property basePackageClasses Marker classes whose packages are scanned.
+ * @property includeFilters Additional component-scan filters for repository detection.
+ * @property excludeFilters Component-scan filters that exclude repositories from detection.
+ * @property repositoryImplementationPostfix Suffix used to find custom repository implementations.
+ * @property repositoryFactoryBeanClass Factory bean class used to create repository instances.
+ * @property considerNestedRepositories Whether nested repository interfaces should be considered.
+ * @property bootstrapMode When repository instances are initialized.
+ * @property transactionManagerRef Name of the Exposed [org.jetbrains.exposed.v1.spring7.transaction.SpringTransactionManager] bean.
+ */
 @OptIn(InternalApi::class)
 @ExposedRepositoriesConfig
 @Suppress("LongParameterList")
