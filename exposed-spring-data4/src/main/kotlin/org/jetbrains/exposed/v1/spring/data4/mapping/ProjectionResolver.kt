@@ -43,7 +43,7 @@ internal class ProjectionResolver<T : Any, ID : Any>(
 
     fun fillInsert(statement: UpdateBuilder<*>, entity: T) {
         writtenProperties.forEach { (property, column) ->
-            statement[column] = column.toDbValue(metadata.valueOf(entity, property))
+            metadata.valueOf(entity, property)?.let { statement[column] = column.toDbValue(it) }
         }
     }
 

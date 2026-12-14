@@ -57,6 +57,20 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testSaveWithNullUsesDatabaseDefaultButUpdateCanClearIt() {
+        SchemaUtils.create(DefaultedValues)
+        try {
+            val saved = defaultedValueRepository.save(DefaultedValue())
+            assertEquals("database-default", saved.value)
+
+            val updated = defaultedValueRepository.save(saved.copy(value = null))
+            assertNull(defaultedValueRepository.findByIdOrNull(updated.id!!)?.value)
+        } finally {
+            SchemaUtils.drop(DefaultedValues)
+        }
+    }
+
+    @Test
     fun testFindByIdReturnsNullWhenMissing() {
         assertNull(repository.findByIdOrNull(42L))
     }
@@ -234,6 +248,9 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
 
     @Autowired
     private lateinit var scalarReferenceOrders: ScalarReferenceOrderRepository
+
+    @Autowired
+    private lateinit var defaultedValueRepository: DefaultedValueRepository
 }
 
 @ExposedRepository(table = ScalarReferenceOrders::class)
@@ -245,6 +262,15 @@ object ScalarReferenceOrders : LongIdTable("scalar_reference_orders") {
 }
 
 data class ScalarReferenceOrder(val id: Long? = null, val customerId: Long, val product: String)
+
+@ExposedRepository(table = DefaultedValues::class)
+interface DefaultedValueRepository : ExposedCrudRepository<DefaultedValue, Long>
+
+object DefaultedValues : LongIdTable("defaulted_values") {
+    val value = varchar("value", 255).nullable().default("database-default")
+}
+
+data class DefaultedValue(val id: Long? = null, val value: String? = null)
 
 /** Only the inherited base methods, no derived queries. */
 @ExposedRepository(table = Customers::class)
