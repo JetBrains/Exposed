@@ -68,17 +68,32 @@ abstract class ExposedSpringDataTestBase {
     /** Names in result order, for results with a defined order. */
     protected fun Iterable<Customer>.orderedNames() = map { it.name }
 
+    protected fun String.normalizeSql(): String = SQL_TOKENIZER.replace(this) { match ->
+        val token = match.value
+        if (token.startsWith('"') || token.startsWith('\'')) token else token.uppercase()
+    }
+
     /** Runs [block] and returns the SQL of every SELECT it executed in the current (test) transaction. */
-    protected fun captureSelects(block: () -> Unit): List<String> {
+    protected fun captureSelects(block: () -> Unit): List<String> = captureStatements(StatementType.SELECT, block)
+
+    /** Runs [block] and returns the SQL of every DELETE it executed in the current (test) transaction. */
+    protected fun captureDeletes(block: () -> Unit): List<String> = captureStatements(StatementType.DELETE, block)
+
+    private fun captureStatements(type: StatementType, block: () -> Unit): List<String> {
         val statements = mutableListOf<String>()
+        var capturing = true
         TransactionManager.current().addLogger(
             object : SqlLogger {
                 override fun log(context: StatementContext, transaction: Transaction) {
-                    if (context.statement.type == StatementType.SELECT) statements += context.sql(transaction)
+                    if (capturing && context.statement.type == type) statements += context.sql(transaction)
                 }
             }
         )
-        block()
+        try {
+            block()
+        } finally {
+            capturing = false
+        }
         return statements
     }
 
@@ -98,6 +113,8 @@ abstract class ExposedSpringDataTestBase {
         val APR: Instant = Instant.parse("2024-04-01T00:00:00Z")
     }
 }
+
+private val SQL_TOKENIZER = Regex("\"(?:\"\"|[^\"])*\"|'(?:''|[^'])*'|[^\"']+")
 
 @Configuration
 @EnableExposedRepositories

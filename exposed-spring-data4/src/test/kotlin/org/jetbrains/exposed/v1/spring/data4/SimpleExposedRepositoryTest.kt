@@ -51,7 +51,7 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
             val saved = explicitIdItemRepository.save(ExplicitIdItem(name = "item"))
 
             assertNotNull(saved.key)
-            assertEquals(saved, explicitIdItemRepository.findByIdOrNull(saved.key!!))
+            assertEquals(saved, explicitIdItemRepository.findByIdOrNull(saved.key))
         } finally {
             SchemaUtils.drop(Items)
         }

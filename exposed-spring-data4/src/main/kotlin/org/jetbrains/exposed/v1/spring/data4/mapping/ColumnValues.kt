@@ -46,6 +46,11 @@ internal fun Query.orderBy(sort: Sort, metadata: EntityMetadata<*, *>): Query = 
     }
 }
 
+/** Orders by the [columns] of the properties of [sort]. */
+internal fun Query.orderBy(sort: Sort, columns: Map<String, Column<*>>): Query = apply {
+    sort.forEach { order -> orderBy(columns.getValue(order.property).sortExpression(order), order.toSortOrder()) }
+}
+
 private fun Sort.Order.toSortOrder(): SortOrder = when (nullHandling) {
     Sort.NullHandling.NULLS_FIRST -> if (isAscending) SortOrder.ASC_NULLS_FIRST else SortOrder.DESC_NULLS_FIRST
     Sort.NullHandling.NULLS_LAST -> if (isAscending) SortOrder.ASC_NULLS_LAST else SortOrder.DESC_NULLS_LAST

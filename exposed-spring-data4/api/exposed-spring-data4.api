@@ -13,11 +13,21 @@ public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4
 public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository : org/springframework/data/repository/Repository {
 }
 
+public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedColumn : java/lang/annotation/Annotation {
+	public abstract fun name ()Ljava/lang/String;
+}
+
 public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository : org/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository, org/springframework/data/repository/ListCrudRepository, org/springframework/data/repository/ListPagingAndSortingRepository {
 }
 
 public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedProjections : java/lang/annotation/Annotation {
 	public abstract fun value ()[Ljava/lang/Class;
+}
+
+public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedReferencedBy : java/lang/annotation/Annotation {
+	public abstract fun column ()Ljava/lang/String;
+	public abstract fun table ()Ljava/lang/Class;
+	public abstract fun target ()Ljava/lang/String;
 }
 
 public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedRepositoriesConfig : java/lang/annotation/Annotation {
@@ -109,6 +119,7 @@ public final class org/jetbrains/exposed/v1/spring/data4/query/QueryKt {
 public final class org/jetbrains/exposed/v1/spring/data4/repository/ExposedRepositoryConfigExtension : org/springframework/data/repository/config/RepositoryConfigurationExtensionSupport {
 	public static final field Companion Lorg/jetbrains/exposed/v1/spring/data4/repository/ExposedRepositoryConfigExtension$Companion;
 	public static final field MAPPING_CONTEXT_BEAN_NAME Ljava/lang/String;
+	public static final field TABLE_REGISTRY_BEAN_NAME Ljava/lang/String;
 	public fun <init> ()V
 	public fun getModuleIdentifier ()Ljava/lang/String;
 	public fun getModuleName ()Ljava/lang/String;
