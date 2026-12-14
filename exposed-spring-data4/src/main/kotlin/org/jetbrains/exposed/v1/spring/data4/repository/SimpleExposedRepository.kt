@@ -80,7 +80,7 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         savedRows.forEachIndexed { index, savedRow ->
             val row = checkNotNull(savedRow)
             val savedEntity = persistedEntity(toSave[index], row, isNew[index])
-            resultById[row.id] = saveOwnedRows(savedEntity, row.id)
+            resultById[row.id] = saveOwnedRows(savedEntity, row.id, isNew[index])
         }
         val readBackIds = savedRows.mapIndexedNotNull { index, savedRow ->
             savedRow?.takeIf { requiresReadBack(toSave[index], isNew[index], it) }?.id
@@ -98,7 +98,7 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         val isNew = entityInformation.isNew(entity)
         val toSave = prepareSave(entity)
         val savedRow = if (isNew) insertRow(toSave) else SavedRow(updateRow(toSave), null)
-        val savedEntity = saveOwnedRows(persistedEntity(toSave, savedRow, isNew), savedRow.id)
+        val savedEntity = saveOwnedRows(persistedEntity(toSave, savedRow, isNew), savedRow.id, isNew)
         val result = if (requiresReadBack(savedEntity, isNew, savedRow)) {
             findRowWithoutAfterConvert(savedRow.id)
                 ?: error("Saved row with id ${savedRow.id} not found in table ${table.tableName}")
@@ -111,8 +111,8 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
     private fun prepareSave(entity: T): T = lifecycle.beforeSave(lifecycle.beforeConvert(entity))
 
     @Suppress("UNCHECKED_CAST")
-    private fun saveOwnedRows(entity: T, id: ID): T =
-        writer.syncCollections(entity) { column -> if (column == table.id) id else null } as T
+    private fun saveOwnedRows(entity: T, id: ID, isNew: Boolean): T =
+        writer.syncCollections(entity, isNew) { column -> if (column == table.id) id else null } as T
 
     override fun findAll(): List<T> = table
         .selectAll()

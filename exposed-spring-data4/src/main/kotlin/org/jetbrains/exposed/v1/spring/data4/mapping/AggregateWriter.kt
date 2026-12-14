@@ -25,6 +25,7 @@ import org.springframework.data.annotation.CreatedDate
 import org.springframework.data.annotation.LastModifiedBy
 import org.springframework.data.annotation.LastModifiedDate
 import org.springframework.data.annotation.Version
+import java.math.BigDecimal
 import kotlin.reflect.KType
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.jvmErasure
@@ -45,8 +46,8 @@ import kotlin.reflect.jvm.jvmErasure
  * The repository writes that row on every save, so its version check covers the owned rows.
  * Entity callbacks, lifecycle events and auditing run only for the entity of a repository, so auditing annotations are rejected as well.
  *
- * Rows are matched by the primary key of their table, if the type maps all of its columns: missing rows are inserted, existing ones updated
- * and rows that are no longer in the collection deleted, so rows keep their identity. Without such a key, rows are matched by all their
+ * Rows are matched by the primary key of their table, if the type maps all of its columns: rows that are no longer in the collection are
+ * deleted, missing rows inserted, and existing rows updated if one of their values changed, so rows keep their identity. Without such a key, rows are matched by all their
  * values: only rows that aren't in the collection any more are deleted, and only new values inserted.
  */
 internal class AggregateWriter(private val table: Table, private val type: Class<*>, private val mappings: ExposedMappings) {
@@ -138,9 +139,9 @@ internal class AggregateWriter(private val table: Table, private val type: Class
 
     /**
      * Makes the owned to-many rows of every relation match the collections of [obj], which is stored in a row whose key values
-     * come from [keyOf], or from [obj] itself if [keyOf] returns `null`.
+     * come from [keyOf], or from [obj] itself if [keyOf] returns `null`. If the row [isNew], it has no owned rows yet, so none are selected.
      */
-    fun syncCollections(obj: Any, keyOf: (Column<*>) -> Any? = { null }): Any {
+    fun syncCollections(obj: Any, isNew: Boolean, keyOf: (Column<*>) -> Any? = { null }): Any {
         if (collections.isEmpty()) return obj
         var result = obj
         collections.forEach { collection ->
@@ -149,7 +150,7 @@ internal class AggregateWriter(private val table: Table, private val type: Class
             val parentKey = requireNotNull(key) {
                 "${type.simpleName} has no value for ${collection.relation.parentKey.name}, its ${collection.property.name} can't be saved"
             }
-            val savedElements = collection.writer.sync(collection.relation, parentKey, elements?.filterNotNull().orEmpty())
+            val savedElements = collection.writer.sync(collection.relation, parentKey, elements?.filterNotNull().orEmpty(), isNew)
             val value = if (elements is Set<*>) savedElements.toSet() else savedElements
             result = entity.getPropertyAccessor(result).apply { setProperty(collection.property, value) }.bean
         }
@@ -171,9 +172,9 @@ internal class AggregateWriter(private val table: Table, private val type: Class
     }
 
     /** Makes the rows of [relation] (stored in [table]) of the parent with the key [parentKey] match [elements]. */
-    private fun sync(relation: OwnedRelation, parentKey: Any, elements: List<Any>): List<Any> {
+    private fun sync(relation: OwnedRelation, parentKey: Any, elements: List<Any>, parentIsNew: Boolean): List<Any> {
         val foreignKey = relation.foreignKey
-        val existing = table.selectAll().where { foreignKey eq foreignKey.toDbValue(parentKey) }.toList()
+        val existing = if (parentIsNew) emptyList() else table.selectAll().where { foreignKey eq foreignKey.toDbValue(parentKey) }.toList()
         val desired = elements.map { element ->
             val accessor = entity.getPropertyAccessor(element)
             val values = columns.entries.associate { (property, column) ->
@@ -199,15 +200,18 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         val savedElements = ArrayList<Any>(desired.size)
         desired.forEachIndexed { index, (element, values) ->
             val key = desiredKeys[index]
-            val known = key.none { it == null }
-            val updated = known && run {
-                val changed = values.filterKeys { it !in identity }
-                changed.isEmpty() && existingByKey.containsKey(key) || changed.isNotEmpty() && table.update({ matches(identity, key) }) { it.fill(changed) } > 0
-            }
-            val inserted: InsertStatement<*>? = if (updated) null else table.insert { it.fill(values) }
             val row = existingByKey[key]
+            val written = values.filterKeys { it !in identity }
+            val stored = key.none { it == null } && when {
+                // the loaded row has the same values, so there is nothing to write
+                row != null && written.all { (column, value) -> sameValue(value, row[column]) } -> true
+                written.isEmpty() -> false
+                // also a row with this key that is not loaded: it has an assigned key, or it is a row of another parent
+                else -> table.update({ matches(identity, key) }) { it.fill(written) } > 0
+            }
+            val inserted: InsertStatement<*>? = if (stored) null else table.insert { it.fill(values) }
             val savedElement = withGeneratedId(element, inserted)
-            savedElements += syncCollections(savedElement) { column ->
+            savedElements += syncCollections(savedElement, isNew = inserted != null) { column ->
                 values[column] ?: row?.getOrNull(column) ?: inserted?.let { runCatching { it[column] }.getOrNull() }
             }
         }
@@ -283,5 +287,16 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         }.reduce { acc, op -> acc and op }
 
         fun ResultRow.getOrNull(column: Column<*>): Any? = if (fieldIndex.containsKey(column)) this[column] else null
+
+        /** Whether the value [written] for a column is the value [loaded] from it. Values that can't be compared reliably are different. */
+        fun sameValue(written: Any?, loaded: Any?): Boolean {
+            val a = written.unwrapEntityId()
+            val b = loaded.unwrapEntityId()
+            return when {
+                a is BigDecimal && b is BigDecimal -> a.compareTo(b) == 0
+                a is ByteArray && b is ByteArray -> a.contentEquals(b)
+                else -> a == b
+            }
+        }
     }
 }

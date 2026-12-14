@@ -234,6 +234,56 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testSaveOfAnUnchangedAggregateWritesOnlyTheEntityRow() {
+        val saved = purchases.save(
+            purchase("first", buyer("Ann"), PurchaseLine(article = "Pen", quantity = 1), PurchaseLine(article = "Pad", quantity = 2))
+                .copy(notes = listOf(PurchaseNote("fast")))
+        )
+
+        val statements = captureSql { assertEquals(saved, purchases.save(saved)) }
+
+        assertEquals(listOf("UPDATE PURCHASES", "SELECT PURCHASE_LINES", "SELECT PURCHASE_NOTES"), statements.map(::statementAndTable)) {
+            statements.joinToString("\n")
+        }
+    }
+
+    @Test
+    fun testSaveUpdatesOnlyTheChangedOwnedRows() {
+        val saved = purchases.save(
+            purchase("first", buyer("Ann"), PurchaseLine(article = "Pen", quantity = 1), PurchaseLine(article = "Pad", quantity = 2))
+        )
+        val (pen, pad) = saved.lines
+
+        val statements = captureSql { purchases.save(saved.copy(lines = listOf(pen, pad.copy(quantity = 5)))) }
+
+        assertEquals(1, statements.count { statementAndTable(it) == "UPDATE PURCHASE_LINES" }) { statements.joinToString("\n") }
+        assertEquals(listOf("Pen" to 1, "Pad" to 5), purchases.findById(saved.id!!).get().lines.map { it.article to it.quantity })
+    }
+
+    @Test
+    fun testInsertOfANewAggregateDoesNotSelectItsOwnedRows() {
+        val ann = buyer("Ann")
+        val statements = captureSql {
+            purchases.save(purchase("first", ann, PurchaseLine(article = "Pen", quantity = 1)).copy(notes = listOf(PurchaseNote("fast"))))
+        }
+
+        assertEquals(listOf("INSERT PURCHASES", "INSERT PURCHASE_LINES", "INSERT PURCHASE_NOTES"), statements.map(::statementAndTable)) {
+            statements.joinToString("\n")
+        }
+    }
+
+    /** The kind of the statement [sql] and its table, for example `UPDATE PURCHASES`. */
+    private fun statementAndTable(sql: String): String {
+        val kind = sql.substringBefore(' ')
+        val table = when (kind) {
+            "SELECT", "DELETE" -> sql.substringAfter(" FROM ")
+            "INSERT" -> sql.substringAfter(" INTO ")
+            else -> sql.substringAfter(' ')
+        }
+        return "$kind ${table.substringBefore(' ').uppercase()}"
+    }
+
+    @Test
     fun testSaveReplacesAnOwnedRowThatHasTheSameUniqueValue() {
         SchemaUtils.create(Baskets, BasketItems)
         val baskets = ExposedRepositoryFactory(tables = ExposedTableRegistry(listOf(BasketItems))).getRepository(BasketRepository::class.java)
