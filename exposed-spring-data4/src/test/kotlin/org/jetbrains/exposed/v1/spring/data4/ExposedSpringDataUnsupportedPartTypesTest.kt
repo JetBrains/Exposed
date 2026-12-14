@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.data.annotation.QueryAnnotation
 
 /**
  * Part types that have no meaning for a flat entity mapped to a single table (collections, geo, document stores),
@@ -43,8 +44,20 @@ class ExposedSpringDataUnsupportedPartTypesTest {
         assertThrows<Exception> { ExposedRepositoryFactory().getRepository(NestedPathRepository::class.java) }
     }
 
+    @Test
+    fun testQueryAnnotatedMethodFailsAtCreation() {
+        val exception = assertThrows<Exception> { ExposedRepositoryFactory().getRepository(QueryAnnotatedRepository::class.java) }
+        val messages = generateSequence<Throwable>(exception) { it.cause }.mapNotNull { it.message }.toList()
+        assertTrue(messages.any { "Query-annotated methods are not supported" in it }) { "Expected a query annotation error, got $messages" }
+    }
+
     @Retention(AnnotationRetention.RUNTIME)
     annotation class ExpectedPartType(val value: String)
+
+    @Target(AnnotationTarget.FUNCTION)
+    @Retention(AnnotationRetention.RUNTIME)
+    @QueryAnnotation
+    annotation class UnsupportedQuery
 
     @ExpectedPartType("IS_EMPTY")
     @ExposedRepository(table = Customers::class)
@@ -84,5 +97,11 @@ class ExposedSpringDataUnsupportedPartTypesTest {
     @ExposedRepository(table = Customers::class)
     interface NestedPathRepository : ExposedCrudRepository<Customer, Long> {
         fun findByEmailBytes(bytes: ByteArray): List<Customer>
+    }
+
+    @ExposedRepository(table = Customers::class)
+    interface QueryAnnotatedRepository : ExposedCrudRepository<Customer, Long> {
+        @UnsupportedQuery
+        fun findByName(name: String): Customer?
     }
 }
