@@ -193,15 +193,14 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
-    fun testSelfReferencingType() {
+    fun testReferenceToTheOwnTableIsReadAsAnotherType() {
         SchemaUtils.create(StaffMembers)
         val boss = staff.save(StaffMember(name = "Boss"))
-        val lead = staff.save(StaffMember(name = "Lead", manager = boss))
-        val saved = staff.findById(staff.save(StaffMember(name = "Dev", manager = lead)).id!!).get()
+        val lead = staff.save(StaffMember(name = "Lead", manager = Manager(boss.id, "Boss")))
+        val dev = staff.save(StaffMember(name = "Dev", manager = Manager(lead.id, "Lead")))
 
-        assertEquals("Lead", saved.manager?.name)
-        assertEquals("Boss", saved.manager?.manager?.name)
-        assertNull(saved.manager?.manager?.manager)
+        // Manager has the key of its own manager, so the types form no cycle and the load ends after one level
+        assertEquals(Manager(lead.id, "Lead", boss.id), staff.findById(dev.id!!).get().manager)
         assertEquals(3L, staff.count())
         SchemaUtils.drop(StaffMembers)
     }
@@ -446,7 +445,9 @@ object StaffMembers : LongIdTable("staff_members") {
     val manager = optReference("manager_id", StaffMembers)
 }
 
-data class StaffMember(val id: Long? = null, val name: String, val manager: StaffMember? = null)
+data class StaffMember(val id: Long? = null, val name: String, val manager: Manager? = null)
+
+data class Manager(val id: Long? = null, val name: String, val manager: Long? = null)
 
 @ExposedRepository(table = Purchases::class)
 interface PurchaseRepository : ExposedCrudRepository<Purchase, Long> {

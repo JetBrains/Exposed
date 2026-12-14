@@ -1,7 +1,5 @@
 package org.jetbrains.exposed.v1.spring.data4.mapping
 
-import org.jetbrains.exposed.v1.core.Column
-import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
@@ -47,23 +45,49 @@ internal class ExposedMappings(
         override fun hashCode(): Int = (System.identityHashCode(table) * 31 + type.hashCode()) * 31 + property.hashCode()
     }
 
-    /** The converters being created on this thread, to break cycles of types referencing each other (e.g. `Employee.manager: Employee`). */
-    private val creating = ThreadLocal.withInitial { mutableSetOf<Key>() }
+    /** The types being mapped on this thread, each with the property that led to it (`Owner.property`), to find cycles of types. */
+    private val mapping = ThreadLocal.withInitial { ArrayList<Pair<Key, String?>>() }
 
     @Suppress("UNCHECKED_CAST")
     fun persistentEntity(type: Class<*>): ExposedPersistentEntity<Any> = mappingContext.getRequiredPersistentEntity(type) as ExposedPersistentEntity<Any>
 
+    /** The mapping of the entity [type] stored in [table]. Fails with an [IllegalArgumentException] if the types it reads form a cycle. */
+    fun resolver(table: IdTable<*>, type: Class<*>): ProjectionResolver<Any, Any> {
+        val key = Key(table, type)
+        return resolvers[key] ?: mapped(key, null) { createResolver(key, table) }
+    }
+
     @Suppress("UNCHECKED_CAST")
-    fun resolver(table: IdTable<*>, type: Class<*>): ProjectionResolver<Any, Any> = resolvers.getOrPut(Key(table, type)) {
+    private fun createResolver(key: Key, table: IdTable<*>): ProjectionResolver<Any, Any> = resolvers.getOrPut(key) {
         val idTable = table as IdTable<Any>
         ProjectionResolver(
-            metadata = EntityMetadata(idTable, persistentEntity(type), this),
+            metadata = EntityMetadata(idTable, persistentEntity(key.type), this),
             factory = projectionFactory,
             instantiators = mappingContext.instantiators,
             lifecycle = lifecycle(idTable),
             keepCreatedOnUpdate = keepCreatedOnUpdate,
             mappings = this,
         )
+    }
+
+    /**
+     * Runs [create] for the type of [key], which the property [via] (`Owner.property`) refers to.
+     * A type that refers to itself, directly or through other types, can't be loaded: the load does not end.
+     */
+    private fun <R> mapped(key: Key, via: String?, create: () -> R): R {
+        val path = mapping.get()
+        val start = path.indexOfFirst { it.first == key }
+        require(start < 0) {
+            val steps = (path.drop(start + 1).map { it.second } + via).filterNotNull()
+            "The mapped types form a cycle: ${steps.joinToString(" -> ")} -> ${key.type.simpleName}. A cycle can't be loaded. " +
+                "Map one of these properties as a key (for example `parent: Long`), or use a type without the property"
+        }
+        path += key to via
+        try {
+            return create()
+        } finally {
+            path.removeAt(path.lastIndex)
+        }
     }
 
     /** Whether [type] is an entity stored in [table]: its id property is stored in the id column. */
@@ -73,25 +97,23 @@ internal class ExposedMappings(
         return columnFor(table, type, id.name) == table.id
     }
 
-    /** Reads rows of [table] as [type]: an entity of the table, a DTO or a closed interface projection, mapped by property names. */
-    fun converter(table: Table, type: Class<*>): RowConverter<*> {
+    /**
+     * Reads rows of [table] as [type]: an entity of the table, a DTO or a closed interface projection, mapped by property names.
+     * [via] is the property that holds the type (`Owner.property`). Fails with an [IllegalArgumentException] if the types form a cycle.
+     */
+    fun converter(table: Table, type: Class<*>, via: String? = null): RowConverter<*> {
         val key = Key(table, type)
-        converters[key]?.let { return it }
-        val inProgress = creating.get()
-        if (key in inProgress) return LazyConverter(type) { checkNotNull(converters[key]) { "No converter for ${type.name} of ${table.tableName}" } }
-        inProgress += key
-        try {
-            return converters.getOrPut(key) { create(table, type) }
-        } finally {
-            inProgress -= key
-        }
+        return converters[key] ?: mapped(key, via) { converters.getOrPut(key) { create(key, table) } }
     }
 
-    private fun create(table: Table, type: Class<*>): RowConverter<*> = when {
-        type.isInterface -> InterfaceConverter(type, projectionFactory, TableSource(table, this))
-        table is IdTable<*> && isEntityOf(table, type) -> resolver(table, type).entityConverter
-        isReferenceType(type) -> ConstructorConverter(type.kotlin, TableSource(table, this))
-        else -> error("Rows of table ${table.tableName} can't be converted to ${type.name}, it needs to be a class or an interface with properties")
+    private fun create(key: Key, table: Table): RowConverter<*> {
+        val type = key.type
+        return when {
+            type.isInterface -> InterfaceConverter(type, projectionFactory, TableSource(table, this))
+            table is IdTable<*> && isEntityOf(table, type) -> createResolver(key, table).entityConverter
+            isReferenceType(type) -> ConstructorConverter(type.kotlin, TableSource(table, this))
+            else -> error("Rows of table ${table.tableName} can't be converted to ${type.name}, it needs to be a class or an interface with properties")
+        }
     }
 
     fun writer(table: Table, type: Class<*>): AggregateWriter = writers.getOrPut(Key(table, type)) { AggregateWriter(table, type, this) }
@@ -112,17 +134,4 @@ internal class ExposedMappings(
         if (columnFor(owner, type, property) != null) return null
         return inferRelation(owner, property, element, tables, where)
     }
-}
-
-/** Stands in for a converter that is still being created (a cycle of nested types), and delegates to it once it's needed. */
-private class LazyConverter(type: Class<*>, target: () -> RowConverter<*>) : RowConverter<Any>(type) {
-    private val target by lazy(target)
-
-    override val columns: List<Column<*>> get() = target.columns
-    override val narrowsSelect: Boolean get() = target.narrowsSelect
-    override val requiredColumns: List<Column<*>> get() = emptyList()
-
-    override fun convertAll(rows: List<ResultRow>): List<Any> = target.convertAll(rows)
-
-    override fun read(row: ResultRow, value: (String) -> Any?): Any = error("Not used, see convertAll")
 }

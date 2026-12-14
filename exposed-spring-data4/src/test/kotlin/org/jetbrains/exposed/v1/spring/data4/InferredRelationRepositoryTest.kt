@@ -33,7 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate
 /**
  * To-many relations without `@ExposedCollection`: they are inferred from the foreign keys of the scanned tables.
  * `Shop.orders` and `ShopOrder.items` are owned (one-to-many), `ShopOrder.tags` goes through the join table [ShopOrderTags],
- * `ShopEmployee.reports` references its own table.
+ * `ShopEmployee.reports` are rows of its own table, read as another type.
  *
  * The ambiguous and unresolvable cases use nested repositories, created by an [ExposedRepositoryFactory] with an explicit registry.
  */
@@ -122,7 +122,7 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
-    fun testLoadsSelfReferencingCollection() {
+    fun testLoadsCollectionOfTheOwnTable() {
         val boss = ShopEmployees.insertAndGetId { it[name] = "Boss" }
         val lead = ShopEmployees.insertAndGetId {
             it[name] = "Lead"
@@ -135,8 +135,8 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
 
         val loaded = employees.findById(boss.value).get()
         assertEquals(listOf("Lead"), loaded.reports.map { it.name })
-        assertEquals(listOf("Dev"), loaded.reports.single().reports.map { it.name })
-        assertEquals(emptyList<ShopEmployee>(), loaded.reports.single().reports.single().reports)
+        // each level has its own type, so the types form no cycle and the load ends
+        assertEquals(listOf(TeamMemberName("Dev")), loaded.reports.single().reports)
     }
 
     // ---- saving ----
@@ -525,6 +525,27 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testBidirectionalTypesFailAtCreation() {
+        val messages = creationFailure(CycleParentRepository::class.java, CycleChildren)
+        assertMentions(
+            messages,
+            "The mapped types form a cycle: CycleParent.children -> CycleChild.parent -> CycleParent. A cycle can't be loaded. " +
+                "Map one of these properties as a key (for example `parent: Long`), or use a type without the property",
+        )
+    }
+
+    @Test
+    fun testSelfReferencingTypesFailAtCreation() {
+        assertMentions(creationFailure(ManagedEmployeeRepository::class.java), "ManagedEmployee.manager -> ManagedEmployee")
+        assertMentions(creationFailure(LeadingEmployeeRepository::class.java, ShopEmployees), "LeadingEmployee.reports -> LeadingEmployee")
+    }
+
+    @Test
+    fun testCycleInProjectionFailsAtCreation() {
+        assertMentions(creationFailure(CycleProjectionRepository::class.java), "EmployeeView.manager -> EmployeeView")
+    }
+
+    @Test
     fun testTransientCollectionIsNotARelation() {
         val repository = ExposedRepositoryFactory().getRepository(TransientCollectionRepository::class.java)
         val saved = repository.save(ShopWithCache(name = "Pens", cached = listOf(CachedOrder("A-1"))))
@@ -637,6 +658,44 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
 
     @ExposedRepository(table = Shops::class)
     interface SimpleCollectionRepository : ExposedCrudRepository<ShopWithAliases, Long>
+
+    object CycleParents : LongIdTable("inferred_cycle_parents") {
+        val name = varchar("name", 255)
+    }
+
+    object CycleChildren : LongIdTable("inferred_cycle_children") {
+        val parent = reference("parent_id", CycleParents, onDelete = ReferenceOption.CASCADE)
+        val name = varchar("name", 255)
+    }
+
+    data class CycleChild(val id: Long? = null, val name: String, val parent: CycleParent? = null)
+
+    data class CycleParent(val id: Long? = null, val name: String, val children: List<CycleChild> = emptyList())
+
+    @ExposedRepository(table = CycleParents::class)
+    interface CycleParentRepository : ExposedCrudRepository<CycleParent, Long>
+
+    data class ManagedEmployee(val id: Long? = null, val name: String, val manager: ManagedEmployee? = null)
+
+    @ExposedRepository(table = ShopEmployees::class)
+    interface ManagedEmployeeRepository : ExposedCrudRepository<ManagedEmployee, Long>
+
+    data class LeadingEmployee(val id: Long? = null, val name: String, val reports: List<LeadingEmployee> = emptyList())
+
+    @ExposedRepository(table = ShopEmployees::class)
+    interface LeadingEmployeeRepository : ExposedCrudRepository<LeadingEmployee, Long>
+
+    interface EmployeeView {
+        val name: String
+        val manager: EmployeeView?
+    }
+
+    data class EmployeeWithKey(val id: Long? = null, val name: String, val manager: Long? = null)
+
+    @ExposedRepository(table = ShopEmployees::class)
+    interface CycleProjectionRepository : ExposedCrudRepository<EmployeeWithKey, Long> {
+        fun findViewByName(name: String): List<EmployeeView>
+    }
 
     data class CachedOrder(val number: String)
 
@@ -793,7 +852,7 @@ object ShopOrderTags : Table("shop_order_tags") {
     override val primaryKey = PrimaryKey(order, tag)
 }
 
-/** References itself, `ShopEmployee.reports` are the employees managed by one. */
+/** References itself, [ShopEmployee.reports] are the employees managed by one. */
 object ShopEmployees : LongIdTable("shop_employees") {
     val name = varchar("name", 255)
     val manager = optReference("manager_id", ShopEmployees, onDelete = ReferenceOption.CASCADE)
@@ -812,4 +871,9 @@ data class ShopOrder(
 
 data class Shop(val id: Long? = null, val name: String, val orders: List<ShopOrder> = emptyList())
 
-data class ShopEmployee(val id: Long? = null, val name: String, val manager: Long? = null, val reports: List<ShopEmployee> = emptyList())
+data class ShopEmployee(val id: Long? = null, val name: String, val manager: Long? = null, val reports: List<TeamMember> = emptyList())
+
+/** A row of [ShopEmployees] as an element of [ShopEmployee.reports]. A `List<ShopEmployee>` there is a cycle of types, which is rejected. */
+data class TeamMember(val id: Long? = null, val name: String, val reports: List<TeamMemberName> = emptyList())
+
+data class TeamMemberName(val name: String)

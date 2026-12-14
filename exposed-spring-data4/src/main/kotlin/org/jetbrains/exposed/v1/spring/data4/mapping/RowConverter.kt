@@ -246,12 +246,12 @@ internal fun ColumnSource.readerFor(owner: Class<*>, property: String, type: KTy
         val (element, isSet) = collectionElement(requireNotNull(type) { "$where has no type" }, where)
         return when (relation) {
             is OwnedRelation -> {
-                val converter = mappings.converter(relation.table, element)
+                val converter = mappings.converter(relation.table, element, where)
                 val order = relation.table.primaryKey?.columns?.toList().orEmpty()
                 CollectionReader(relation.parentKey, isSet) { keys -> loadByKey(relation.foreignKey, keys, converter, order) }
             }
             is JoinRelation -> {
-                val converter = mappings.converter(relation.referee.table, element)
+                val converter = mappings.converter(relation.referee.table, element, where)
                 CollectionReader(relation.parentKey, isSet) { keys -> loadThroughJoinTable(relation, keys, converter) }
             }
         }
@@ -260,7 +260,7 @@ internal fun ColumnSource.readerFor(owner: Class<*>, property: String, type: KTy
     val referee = column.referee
     val target = type?.jvmErasure?.java
     if (referee != null && target != null && isReferenceType(target)) {
-        return ReferenceReader(column, referee, mappings.converter(referee.table, target))
+        return ReferenceReader(column, referee, mappings.converter(referee.table, target, where))
     }
     if (!explicit && referee == null && type != null) checkType(owner, property, type)
     return ColumnReader(column, keepEntityId = target == EntityID::class.java)
