@@ -1,4 +1,4 @@
-public class org/jetbrains/exposed/v1/spring/data/autoconfigure/ExposedRepositoriesAutoConfiguration {
+public class org/jetbrains/exposed/v1/spring/boot4/data/autoconfigure/ExposedRepositoriesAutoConfiguration {
 	public fun <init> ()V
 }
 

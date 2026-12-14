@@ -116,7 +116,7 @@ private fun Project.createDbTestTaskByDialect(db: TestDb, taskName: String, dial
                 // exposed-spring-boot4-data-starter
                 exclude(
                     "org/jetbrains/exposed/v1/spring/*",
-                    "org/jetbrains/exposed/v1/spring/data/**",
+                    "org/jetbrains/exposed/v1/spring/data4/**",
                     "org/jetbrains/exposed/v1/spring7/*",
                     "org/jetbrains/exposed/v1/jdbc-template/*",
                     "org/jetbrains/exposed/v1/database-client/*",
