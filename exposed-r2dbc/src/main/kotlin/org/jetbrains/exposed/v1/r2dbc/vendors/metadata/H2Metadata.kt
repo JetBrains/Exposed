@@ -113,12 +113,12 @@ internal class H2Metadata : MetadataProvider(H2PropertyProvider, H2TypeProvider)
         }
     }
 
-    override fun getTables(catalog: String, schemaPattern: String): String {
-        return buildString {
+    override fun getTables(catalog: String, schemaPattern: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT TABLE_CATALOG AS TABLE_CAT, TABLE_SCHEMA AS TABLE_SCHEM, TABLE_NAME ")
             append("FROM INFORMATION_SCHEMA.TABLES ")
-            append("WHERE TABLE_CATALOG = '$catalog' ")
-            append("AND TABLE_SCHEMA LIKE '$schemaPattern' ")
+            append("WHERE TABLE_CATALOG = ${bind(catalog)} ")
+            append("AND TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
             append("AND TABLE_TYPE = 'BASE TABLE' ")
             append("ORDER BY TABLE_CAT, TABLE_SCHEM, TABLE_NAME")
         }
@@ -132,61 +132,61 @@ internal class H2Metadata : MetadataProvider(H2PropertyProvider, H2TypeProvider)
         }
     }
 
-    override fun getSequences(catalog: String, schemaPattern: String, table: String): String = ""
+    override fun getSequences(catalog: String, schemaPattern: String, table: String): MetadataQuery = MetadataQuery.EMPTY
 
-    override fun getColumns(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getColumns(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT COLUMN_NAME, ")
-            typeProvider.appendDataTypes("DATA_TYPE", "DATA_TYPE", this)
+            typeProvider.appendDataTypes("DATA_TYPE", "DATA_TYPE", sql)
             append(", ")
-            typeProvider.appendDataPrecisions("DATA_TYPE", "COLUMN_SIZE", this)
+            typeProvider.appendDataPrecisions("DATA_TYPE", "COLUMN_SIZE", sql)
             append(", ")
             append("DATA_TYPE AS TYPE_NAME, ")
             append("COALESCE(NUMERIC_SCALE, DATETIME_PRECISION) AS DECIMAL_DIGITS, ")
             append("CASE WHEN IS_NULLABLE = 'YES' THEN TRUE ELSE FALSE END AS NULLABLE, ")
             append("COLUMN_DEFAULT AS COLUMN_DEF, ORDINAL_POSITION, IS_IDENTITY AS IS_AUTOINCREMENT, REMARKS ")
             append("FROM INFORMATION_SCHEMA.COLUMNS ")
-            append("WHERE TABLE_CATALOG = '$catalog' ")
-            append("AND TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND TABLE_NAME = '$table' ")
+            append("WHERE TABLE_CATALOG = ${bind(catalog)} ")
+            append("AND TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND TABLE_NAME = ${bind(table)} ")
             append("ORDER BY ORDINAL_POSITION")
         }
     }
 
-    override fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT ic.COLUMN_NAME AS COLUMN_NAME, tc.CONSTRAINT_NAME AS PK_NAME ")
             append("FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS tc ")
             append("INNER JOIN INFORMATION_SCHEMA.INDEX_COLUMNS AS ic ")
             append("ON tc.INDEX_NAME = ic.INDEX_NAME AND tc.TABLE_NAME = ic.TABLE_NAME ")
-            append("WHERE tc.TABLE_CATALOG = '$catalog' ")
-            append("AND tc.TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND tc.TABLE_NAME = '$table' ")
+            append("WHERE tc.TABLE_CATALOG = ${bind(catalog)} ")
+            append("AND tc.TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND tc.TABLE_NAME = ${bind(table)} ")
             append("AND tc.CONSTRAINT_TYPE = 'PRIMARY KEY' ")
             append("ORDER BY COLUMN_NAME")
         }
     }
 
-    override fun getIndexInfo(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getIndexInfo(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT CASE WHEN IS_UNIQUE = FALSE THEN TRUE ELSE FALSE END AS NON_UNIQUE, ")
             append("INDEX_NAME, ORDINAL_POSITION, COLUMN_NAME, NULL AS FILTER_CONDITION ")
             append("FROM INFORMATION_SCHEMA.INDEX_COLUMNS ")
-            append("WHERE TABLE_CATALOG = '$catalog' ")
-            append("AND TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND TABLE_NAME = '$table' ")
+            append("WHERE TABLE_CATALOG = ${bind(catalog)} ")
+            append("AND TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND TABLE_NAME = ${bind(table)} ")
             append("ORDER BY NON_UNIQUE, INDEX_NAME, ORDINAL_POSITION")
         }
     }
 
-    override fun getImportedKeys(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getImportedKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT ccu.TABLE_NAME AS PKTABLE_NAME, ccu.COLUMN_NAME AS PKCOLUMN_NAME, ")
             append("tc.TABLE_NAME AS FKTABLE_NAME, kcu.COLUMN_NAME AS FKCOLUMN_NAME, ")
             append("kcu.ORDINAL_POSITION AS KEY_SEQ, ")
-            typeProvider.appendReferenceOptions("rc.UPDATE_RULE", "UPDATE_RULE", this)
+            typeProvider.appendReferenceOptions("rc.UPDATE_RULE", "UPDATE_RULE", sql)
             append(", ")
-            typeProvider.appendReferenceOptions("rc.DELETE_RULE", "DELETE_RULE", this)
+            typeProvider.appendReferenceOptions("rc.DELETE_RULE", "DELETE_RULE", sql)
             append(", ")
             append("tc.CONSTRAINT_NAME AS FK_NAME ")
             append("FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS tc ")
@@ -196,24 +196,24 @@ internal class H2Metadata : MetadataProvider(H2PropertyProvider, H2TypeProvider)
             append("ON tc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME ")
             append("JOIN INFORMATION_SCHEMA.CONSTRAINT_COLUMN_USAGE AS ccu ")
             append("ON rc.UNIQUE_CONSTRAINT_SCHEMA = ccu.CONSTRAINT_SCHEMA AND rc.UNIQUE_CONSTRAINT_NAME = ccu.CONSTRAINT_NAME ")
-            append("WHERE tc.TABLE_CATALOG = '$catalog' ")
-            append("AND tc.TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND tc.TABLE_NAME = '$table' ")
+            append("WHERE tc.TABLE_CATALOG = ${bind(catalog)} ")
+            append("AND tc.TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND tc.TABLE_NAME = ${bind(table)} ")
             append("AND tc.CONSTRAINT_TYPE = 'FOREIGN KEY' ")
             append("ORDER BY PKTABLE_NAME, KEY_SEQ")
         }
     }
 
-    override fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT tc.CONSTRAINT_NAME AS CONSTRAINT_NAME, cc.CHECK_CLAUSE AS CHECK_CLAUSE ")
             append("FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS AS tc ")
             append("JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS AS cc ")
             append("ON tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME ")
             append("WHERE tc.CONSTRAINT_TYPE = 'CHECK' ")
-            append("AND tc.TABLE_CATALOG = '$catalog' ")
-            append("AND tc.TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND tc.TABLE_NAME = '$table' ")
+            append("AND tc.TABLE_CATALOG = ${bind(catalog)} ")
+            append("AND tc.TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND tc.TABLE_NAME = ${bind(table)} ")
         }
     }
 }

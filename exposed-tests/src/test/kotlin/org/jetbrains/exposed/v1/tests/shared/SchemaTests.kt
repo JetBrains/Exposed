@@ -18,6 +18,7 @@ import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
 import org.jetbrains.exposed.v1.tests.TestDB
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
+import kotlin.test.assertTrue
 
 class SchemaTests : DatabaseTestsBase() {
     @Test
@@ -237,6 +238,21 @@ class SchemaTests : DatabaseTestsBase() {
                     SchemaUtils.dropSchema(schema, cascade = true)
                 }
             }
+        }
+    }
+
+    @Test
+    fun testQuoteInSchemaNameDoesNotAlterTableMetadataQuery() {
+        val tester = object : Table("tester_probe") {
+            val amount = integer("amount")
+        }
+
+        // SQLite has no schemas: its driver ignores the schema name and returns all tables for any value
+        withTables(excludeSettings = listOf(TestDB.SQLITE), tester) {
+            val names = connection.metadata {
+                tableNames.get("PUBLIC' OR 1=1 -- ")
+            }
+            assertTrue(names.isEmpty(), "A schema name with a quote must not list tables from other schemas: $names")
         }
     }
 }

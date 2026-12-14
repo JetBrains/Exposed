@@ -42,6 +42,7 @@ import java.sql.Types
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -126,6 +127,22 @@ class ConnectionTests : R2dbcDatabaseTestsBase() {
                     }
                 )
             }
+        }
+    }
+
+    @Test
+    fun testQuoteInTableNameDoesNotAlterPrimaryKeyMetadataQuery() {
+        val tester = object : Table("tester_probe") {
+            val amount = integer("amount")
+            override val primaryKey = PrimaryKey(amount)
+        }
+
+        withTables(tester) {
+            val missing = Table("missing' OR 1=1 -- ")
+            val result = connection().metadata {
+                existingPrimaryKeys(missing)[missing]
+            }
+            assertNull(result, "A table name with a quote must not return another table's primary key: $result")
         }
     }
 

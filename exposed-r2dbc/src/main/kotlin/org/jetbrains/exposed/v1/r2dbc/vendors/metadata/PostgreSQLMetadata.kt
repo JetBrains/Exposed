@@ -150,13 +150,13 @@ internal class PostgreSQLMetadata : MetadataProvider(PostgreSQLPropertyProvider,
         }
     }
 
-    override fun getTables(catalog: String, schemaPattern: String): String {
-        return buildString {
+    override fun getTables(catalog: String, schemaPattern: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT current_database() AS TABLE_CAT, n.nspname AS TABLE_SCHEM, c.relname AS TABLE_NAME ")
             append("FROM pg_catalog.pg_namespace AS n, pg_catalog.pg_class AS c ")
             append("WHERE c.relnamespace = n.oid ")
-            append("AND current_database() = '$catalog'")
-            append("AND n.nspname LIKE '$schemaPattern' ")
+            append("AND current_database() = ${bind(catalog)} ")
+            append("AND n.nspname LIKE ${bind(schemaPattern)} ")
             append("AND c.relkind = 'r' AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' ")
             append("ORDER BY TABLE_CAT, TABLE_SCHEM, TABLE_NAME")
         }
@@ -172,35 +172,37 @@ internal class PostgreSQLMetadata : MetadataProvider(PostgreSQLPropertyProvider,
         }
     }
 
-    override fun getSequences(catalog: String, schemaPattern: String, table: String): String {
-        val sub = buildString {
+    override fun getSequences(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        val sub = buildMetadataQuery {
             append("SELECT ci.relname AS SEQUENCE_NAME, seq.seqstart AS SEQUENCE_START, seq.seqincrement AS SEQUENCE_INCREMENT, ")
             append("seq.seqmax AS SEQUENCE_MAX, seq.seqmin AS SEQUENCE_MIN, seq.seqcache AS SEQUENCE_CACHE, ")
             append("seq.seqcycle AS SEQUENCE_CYCLE, ci.oid AS SEQUENCE_ID ")
             append("FROM pg_catalog.pg_sequence AS seq ")
             append("JOIN pg_catalog.pg_class AS ci ON (ci.oid = seq.seqrelid AND ci.relkind = 'S') ")
             append("JOIN pg_catalog.pg_namespace AS ni ON (ci.relnamespace = ni.oid) ")
-            append("WHERE ni.nspname LIKE '$schemaPattern'")
+            append("WHERE ni.nspname LIKE ${bind(schemaPattern)} ")
         }
-        return buildString {
+        return buildMetadataQuery {
             append("SELECT sd.SEQUENCE_NAME, sd.SEQUENCE_START, sd.SEQUENCE_INCREMENT, ")
             append("sd.SEQUENCE_MAX, sd.SEQUENCE_MIN, sd.SEQUENCE_CACHE, sd.SEQUENCE_CYCLE ")
             append("FROM pg_catalog.pg_namespace AS nt ")
             append("INNER JOIN pg_catalog.pg_class AS ct ON (nt.oid = ct.relnamespace AND ct.relkind IN ('p', 'r')) ")
             append("INNER JOIN pg_catalog.pg_depend AS d ON (ct.oid = d.refobjid) ")
-            append("LEFT OUTER JOIN ($sub) AS sd ON (sd.SEQUENCE_ID = d.objid) ")
-            append("WHERE nt.nspname LIKE '$schemaPattern' ")
-            append("AND ct.relname = '$table' ")
+            append("LEFT OUTER JOIN (")
+            append(sub)
+            append(") AS sd ON (sd.SEQUENCE_ID = d.objid) ")
+            append("WHERE nt.nspname LIKE ${bind(schemaPattern)} ")
+            append("AND ct.relname = ${bind(table)} ")
             append("ORDER BY sd.SEQUENCE_NAME")
         }
     }
 
-    override fun getColumns(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getColumns(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT c.COLUMN_NAME, ")
-            typeProvider.appendDataTypes("c.DATA_TYPE", "DATA_TYPE", this)
+            typeProvider.appendDataTypes("c.DATA_TYPE", "DATA_TYPE", sql)
             append(", ")
-            typeProvider.appendDataPrecisions("c.DATA_TYPE", "COLUMN_SIZE", this)
+            typeProvider.appendDataPrecisions("c.DATA_TYPE", "COLUMN_SIZE", sql)
             append(", ")
             append("c.NUMERIC_SCALE AS DECIMAL_DIGITS, ")
             append("CASE WHEN c.IS_NULLABLE = 'YES' THEN 'TRUE' ELSE 'FALSE' END AS NULLABLE, ")
@@ -208,15 +210,15 @@ internal class PostgreSQLMetadata : MetadataProvider(PostgreSQLPropertyProvider,
             append("CASE WHEN c.IS_IDENTITY = 'YES' OR c.COLUMN_DEFAULT LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS IS_AUTOINCREMENT, ")
             append("pg_catalog.col_description((quote_ident(c.TABLE_SCHEMA) || '.' || quote_ident(c.TABLE_NAME))::regclass, c.ORDINAL_POSITION) AS REMARKS ")
             append("FROM INFORMATION_SCHEMA.COLUMNS AS c ")
-            append("WHERE c.TABLE_CATALOG = '$catalog' ")
-            append("AND c.TABLE_SCHEMA LIKE '$schemaPattern' ")
-            append("AND c.TABLE_NAME = '$table' ")
+            append("WHERE c.TABLE_CATALOG = ${bind(catalog)} ")
+            append("AND c.TABLE_SCHEMA LIKE ${bind(schemaPattern)} ")
+            append("AND c.TABLE_NAME = ${bind(table)} ")
             append("ORDER BY c.ORDINAL_POSITION")
         }
     }
 
-    override fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): String {
-        val sub = buildString {
+    override fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        val sub = buildMetadataQuery {
             append("SELECT ct.relname AS TABLE_NAME, a.attname AS COLUMN_NAME, ci.relname AS PK_NAME, ")
             append("information_schema._pg_expandarray(i.indkey) AS KEYS, a.attnum AS A_ATTNUM ")
             append("FROM pg_catalog.pg_class AS ct ")
@@ -224,21 +226,23 @@ internal class PostgreSQLMetadata : MetadataProvider(PostgreSQLPropertyProvider,
             append("JOIN pg_catalog.pg_namespace AS n ON (ct.relnamespace = n.oid) ")
             append("JOIN pg_catalog.pg_index AS i ON (a.attrelid = i.indrelid) ")
             append("JOIN pg_catalog.pg_class AS ci ON (ci.oid = i.indexrelid) ")
-            append("WHERE current_database() = '$catalog'")
-            append("AND n.nspname LIKE '$schemaPattern' ")
-            append("AND ct.relname = '$table' ")
+            append("WHERE current_database() = ${bind(catalog)} ")
+            append("AND n.nspname LIKE ${bind(schemaPattern)} ")
+            append("AND ct.relname = ${bind(table)} ")
             append("AND i.indisprimary")
         }
-        return buildString {
+        return buildMetadataQuery {
             append("SELECT result.COLUMN_NAME, result.PK_NAME ")
-            append("FROM ($sub) AS result ")
+            append("FROM (")
+            append(sub)
+            append(") AS result ")
             append("WHERE result.A_ATTNUM = (result.KEYS).x ")
             append("ORDER BY result.COLUMN_NAME")
         }
     }
 
-    override fun getIndexInfo(catalog: String, schemaPattern: String, table: String): String {
-        val sub = buildString {
+    override fun getIndexInfo(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        val sub = buildMetadataQuery {
             append("SELECT NOT i.indisunique AS NON_UNIQUE, ci.relname AS INDEX_NAME, ")
             append("(information_schema._pg_expandarray(i.indkey)).n AS ORDINAL_POSITION, ")
             append("pg_catalog.pg_get_expr(i.indpred, i.indrelid) AS FILTER_CONDITION, ")
@@ -247,27 +251,29 @@ internal class PostgreSQLMetadata : MetadataProvider(PostgreSQLPropertyProvider,
             append("JOIN pg_catalog.pg_namespace AS n ON (ct.relnamespace = n.oid) ")
             append("JOIN pg_catalog.pg_index AS i ON (ct.oid = i.indrelid) ")
             append("JOIN pg_catalog.pg_class AS ci ON (ci.oid = i.indexrelid) ")
-            append("WHERE current_database() = '$catalog' ")
-            append("AND n.nspname LIKE '$schemaPattern' ")
-            append("AND ct.relname = '$table'")
+            append("WHERE current_database() = ${bind(catalog)} ")
+            append("AND n.nspname LIKE ${bind(schemaPattern)} ")
+            append("AND ct.relname = ${bind(table)} ")
         }
-        return buildString {
+        return buildMetadataQuery {
             append("SELECT result.NON_UNIQUE, result.INDEX_NAME, result.ORDINAL_POSITION, ")
             append("trim(both '\"' from pg_catalog.pg_get_indexdef(result.CI_OID, result.ORDINAL_POSITION, false)) AS COLUMN_NAME, ")
             append("result.FILTER_CONDITION ")
-            append("FROM ($sub) AS result ")
+            append("FROM (")
+            append(sub)
+            append(") AS result ")
             append("ORDER BY NON_UNIQUE, INDEX_NAME, ORDINAL_POSITION")
         }
     }
 
-    override fun getImportedKeys(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getImportedKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT pkc.relname AS PKTABLE_NAME, pka.attname AS PKCOLUMN_NAME, ")
             append("fkc.relname AS FKTABLE_NAME, fka.attname AS FKCOLUMN_NAME, ")
             append("pos.n AS KEY_SEQ, ")
-            typeProvider.appendReferenceOptions("con.confupdtype", "UPDATE_RULE", this)
+            typeProvider.appendReferenceOptions("con.confupdtype", "UPDATE_RULE", sql)
             append(", ")
-            typeProvider.appendReferenceOptions("con.confdeltype", "DELETE_RULE", this)
+            typeProvider.appendReferenceOptions("con.confdeltype", "DELETE_RULE", sql)
             append(", ")
             append("con.conname AS FK_NAME ")
             append("FROM pg_catalog.pg_namespace AS pkn, pg_catalog.pg_class AS pkc, pg_catalog.pg_attribute AS pka, ")
@@ -277,22 +283,22 @@ internal class PostgreSQLMetadata : MetadataProvider(PostgreSQLPropertyProvider,
             append("AND con.confrelid = pkc.oid AND fkn.oid = fkc.relnamespace AND fkc.oid = fka.attrelid ")
             append("AND fka.attnum = con.conkey[pos.n] AND con.conrelid = fkc.oid AND con.contype = 'f' ")
             append("AND pkic.relkind = 'i' AND pkic.oid = con.conindid ")
-            append("AND fkn.nspname LIKE '$schemaPattern' ")
-            append("AND fkc.relname = '$table' ")
+            append("AND fkn.nspname LIKE ${bind(schemaPattern)} ")
+            append("AND fkc.relname = ${bind(table)} ")
             append("ORDER BY PKTABLE_NAME, KEY_SEQ")
         }
     }
 
-    override fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): String {
-        return buildString {
+    override fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): MetadataQuery {
+        return buildMetadataQuery {
             append("SELECT cc.conname AS CONSTRAINT_NAME, pg_catalog.pg_get_constraintdef(cc.oid, true) AS CHECK_CLAUSE ")
             append("FROM pg_catalog.pg_class AS ct ")
             append("JOIN pg_catalog.pg_namespace AS n ON (ct.relnamespace = n.oid) ")
             append("JOIN pg_catalog.pg_constraint AS cc ON (ct.oid = cc.conrelid) ")
             append("WHERE cc.contype = 'c' AND cc.conrelid <> 0 ")
-            append("AND current_database() = '$catalog' ")
-            append("AND n.nspname LIKE '$schemaPattern' ")
-            append("AND ct.relname = '$table' ")
+            append("AND current_database() = ${bind(catalog)} ")
+            append("AND n.nspname LIKE ${bind(schemaPattern)} ")
+            append("AND ct.relname = ${bind(table)} ")
         }
     }
 }

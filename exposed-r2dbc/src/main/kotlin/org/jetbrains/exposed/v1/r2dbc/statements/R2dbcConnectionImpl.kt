@@ -36,6 +36,7 @@ import org.jetbrains.exposed.v1.r2dbc.statements.api.getString
 import org.jetbrains.exposed.v1.r2dbc.transactions.R2dbcTransactionDefinition
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.r2dbc.vendors.metadata.MetadataProvider
+import org.jetbrains.exposed.v1.r2dbc.vendors.metadata.MetadataQuery
 import org.jetbrains.exposed.v1.r2dbc.vendors.metadata.OracleMetadata
 import org.reactivestreams.Publisher
 import java.util.*
@@ -149,8 +150,6 @@ class R2dbcConnectionImpl(
 
         if (sql.count { it == '?' } == 0) return sql
 
-        val parameterMarker = if (currentDialect is SQLServerDialect) "@P" else "$"
-
         return buildString {
             val quoteStack = Stack<Char>()
             var lastPos = 0
@@ -166,7 +165,7 @@ class R2dbcConnectionImpl(
                             lastPos = i + 1
                             continue
                         }
-                        append("${sql.substring(lastPos, i)}${parameterMarker}${++paramCount}")
+                        append("${sql.substring(lastPos, i)}${r2dbcParameterMarker(++paramCount)}")
                         lastPos = i + 1
                     }
                     '\'', '\"' -> {
@@ -298,6 +297,66 @@ internal suspend fun Connection.executeSQL(sqlQuery: String) {
     createStatement(sqlQuery).execute().awaitFirstOrNull()
 }
 
+/** Returns the marker of the bound parameter at the 1-based [position], as expected by the current dialect's driver. */
+private fun r2dbcParameterMarker(position: Int): String = when (currentDialect) {
+    is MysqlDialect, is OracleDialect -> "?"
+    is SQLServerDialect -> "@P$position"
+    else -> $$"$$$position"
+}
+
+/** Creates a statement for the [query], with its values bound as parameters rather than written directly into the SQL. */
+internal fun Connection.createStatement(query: MetadataQuery): Statement {
+    var position = 0
+    val sql = buildString {
+        for (char in query.sql) {
+            if (char == MetadataQuery.PARAMETER_PLACEHOLDER) {
+                append(r2dbcParameterMarker(++position))
+            } else {
+                append(char)
+            }
+        }
+    }
+    check(position == query.args.size) {
+        "Metadata query has $position parameter markers for ${query.args.size} values"
+    }
+
+    val statement = createStatement(sql)
+    query.args.forEachIndexed { index, value -> statement.bind(index, value) }
+    return statement
+}
+
+/**
+ * Executes the [query], with its values bound as parameters.
+ * Returns the result of [transform] for each row, or `null` if the [query] is empty.
+ */
+@OptIn(InternalApi::class)
+internal suspend fun <T> Connection.executeSQL(
+    query: MetadataQuery,
+    transform: (Row, RowMetadata) -> T
+): List<T>? {
+    if (query.sql.isEmpty()) return null
+
+    val currentTransaction = TransactionManager.current()
+
+    return flow {
+        createStatement(query)
+            .execute()
+            .collect { row ->
+                row.map { row, metadata ->
+                    // The current block is run in another thread outside of coroutine,
+                    // so that thread should also get the correct transaction into the thread local variables
+                    withThreadLocalTransaction(currentTransaction) {
+                        transform(row, metadata)
+                    }
+                }.collect { emit(it) }
+            }
+    }.toList()
+}
+
+/**
+ * Executes the [sqlQuery] as a string value directly.
+ * Returns the result of [transform] for each row, or `null` if the [sqlQuery] is empty.
+ */
 @OptIn(InternalApi::class)
 internal suspend fun <T> Connection.executeSQL(
     sqlQuery: String,

@@ -37,26 +37,26 @@ internal interface QueryProvider {
     fun getSchemas(): String
 
     /** Returns an SQL query to retrieve details about all available tables that match the specified pattern. */
-    fun getTables(catalog: String, schemaPattern: String): String
+    fun getTables(catalog: String, schemaPattern: String): MetadataQuery
 
     /** Returns an SQL query to retrieve the names of all sequences in the database. */
     fun getAllSequences(): String
 
     /** Returns an SQL query to retrieve details about all sequences from the tables that match the specified pattern. */
-    fun getSequences(catalog: String, schemaPattern: String, table: String): String
+    fun getSequences(catalog: String, schemaPattern: String, table: String): MetadataQuery
 
     /** Returns an SQL query to retrieve details about all columns from the tables that match the specified pattern. */
-    fun getColumns(catalog: String, schemaPattern: String, table: String): String
+    fun getColumns(catalog: String, schemaPattern: String, table: String): MetadataQuery
 
     /** Returns an SQL query to retrieve details about primary keys from the tables that match the specified pattern. */
-    fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): String
+    fun getPrimaryKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery
 
     /** Returns an SQL query to retrieve details about all indices from the tables that match the specified pattern. */
-    fun getIndexInfo(catalog: String, schemaPattern: String, table: String): String
+    fun getIndexInfo(catalog: String, schemaPattern: String, table: String): MetadataQuery
 
     /** Returns an SQL query to retrieve details about foreign key columns from the tables that match the specified pattern. */
-    fun getImportedKeys(catalog: String, schemaPattern: String, table: String): String
+    fun getImportedKeys(catalog: String, schemaPattern: String, table: String): MetadataQuery
 
     /** Returns an SQL query to retrieve details about all check constraints from the tables that match the specified pattern. */
-    fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): String
+    fun getCheckConstraints(catalog: String, schemaPattern: String, table: String): MetadataQuery
 }
