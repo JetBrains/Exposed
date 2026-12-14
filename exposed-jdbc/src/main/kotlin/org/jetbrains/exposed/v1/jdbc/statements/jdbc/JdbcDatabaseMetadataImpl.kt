@@ -60,17 +60,14 @@ class JdbcDatabaseMetadataImpl(database: String, val metadata: DatabaseMetaData)
         }
 
     override val databaseDialectMode: String? by lazy {
-        val dialect = currentDialect
-        if (dialect !is H2Dialect) return@lazy null
-
-        val (settingNameField, settingValueField) = when (dialect.majorVersion) {
-            H2Dialect.H2MajorVersion.Two -> "SETTING_NAME" to "SETTING_VALUE"
-        }
+        // The dialect is taken from this connection directly, not from the current transaction
+        // because the latter may belong to another database
+        if (databaseDialectName != H2Dialect.dialectName) return@lazy null
 
         @Language("H2")
-        val modeQuery = "SELECT $settingValueField FROM INFORMATION_SCHEMA.SETTINGS WHERE $settingNameField = 'MODE'"
+        val modeQuery = "SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'MODE'"
         metadata.connection.executeSQL(modeQuery) { rs ->
-            rs.iterate { getString(settingValueField) }
+            rs.iterate { getString("SETTING_VALUE") }
         }?.firstOrNull()
     }
 

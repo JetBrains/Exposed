@@ -46,6 +46,7 @@ dependencies {
     testCompileOnly(libs.mssql)
     compileOnly(libs.h2)
     testCompileOnly(libs.sqlite.jdbc)
+    testRuntimeOnly(libs.sqlite.jdbc)
     testImplementation(libs.logcaptor)
     testImplementation(libs.kotlinx.coroutines.test)
 }

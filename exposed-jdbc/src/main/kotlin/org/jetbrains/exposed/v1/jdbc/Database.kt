@@ -5,6 +5,7 @@ import org.jetbrains.exposed.v1.core.DatabaseConfig
 import org.jetbrains.exposed.v1.core.InternalApi
 import org.jetbrains.exposed.v1.core.Version
 import org.jetbrains.exposed.v1.core.statements.api.IdentifierManagerApi
+import org.jetbrains.exposed.v1.core.transactions.TransactionsHolderProvider
 import org.jetbrains.exposed.v1.core.vendors.*
 import org.jetbrains.exposed.v1.jdbc.statements.api.ExposedConnection
 import org.jetbrains.exposed.v1.jdbc.statements.api.JdbcExposedDatabaseMetadata
@@ -28,7 +29,8 @@ class Database private constructor(
     val connector: () -> ExposedConnection<*>
 ) : DatabaseApi(resolvedVendor, config) {
     internal fun <T> metadata(body: JdbcExposedDatabaseMetadata.() -> T): T {
-        val transaction = TransactionManager.currentOrNull()
+        @OptIn(InternalApi::class)
+        val transaction = TransactionsHolderProvider.holder.getTransactionOrNull(this) as? JdbcTransaction
         return if (transaction == null) {
             val connection = connector()
             try {
