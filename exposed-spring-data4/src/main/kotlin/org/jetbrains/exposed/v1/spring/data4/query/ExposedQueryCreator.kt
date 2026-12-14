@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.parser.AbstractQueryCreator
 import org.springframework.data.repository.query.parser.Part
 import org.springframework.data.repository.query.parser.Part.Type.*
 import org.springframework.data.repository.query.parser.PartTree
+import java.lang.reflect.Array as ReflectArray
 
 internal class ExposedQueryCreator(
     tree: PartTree,
@@ -114,13 +115,19 @@ internal class ExposedQueryCreator(
 
         fun nextValue(): Any? = column.toDbValue(values.next()).let { if (ignoreCase && it is String) it.lowercase() else it }
         fun nextString(): String = nextValue() as String
-        fun nextCollection(): List<Any?> = when (val value = values.next()) {
-            is Iterable<*> -> value.toList()
-            is Array<*> -> value.toList()
-            else -> listOf(value)
-        }.map { value ->
-            column.toDbValue(value).let { if (ignoreCase && it is String) it.lowercase() else it }
+        fun nextCollection(): List<Any?> {
+            val value = values.next()
+            val collection = when {
+                value is Iterable<*> -> value.toList()
+                value != null && value.javaClass.isArray ->
+                    List(ReflectArray.getLength(value)) { ReflectArray.get(value, it) }
+                else -> listOf(value)
+            }
+            return collection.map { value ->
+                column.toDbValue(value).let { if (ignoreCase && it is String) it.lowercase() else it }
+            }
         }
+
 
         val stringExpr = expr as Expression<String?>
         return when (part.type) {

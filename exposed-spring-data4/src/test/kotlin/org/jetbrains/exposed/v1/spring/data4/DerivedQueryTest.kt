@@ -219,6 +219,12 @@ open class DerivedQueryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testInExpandsPrimitiveArrayParameters() {
+        seed()
+        assertEquals(listOf("Ann", "Dan"), repository.findByAgeIn(intArrayOf(25, 40)).names())
+    }
+
+    @Test
     fun testInOnIdColumn() {
         val (ann, _, carla) = seed()
         assertEquals(listOf("Ann", "Carla"), repository.findByIdIn(listOf(ann.id!!, carla.id!!)).names())
@@ -240,6 +246,7 @@ open class DerivedQueryTest : ExposedSpringDataTestBase() {
         assertEquals(listOf("Ann", "Bob"), repository.findByEmailRegex("^[a-b].*@x\\.io$").names())
         assertEquals(listOf("Ann", "Bob"), repository.findByEmailMatchesRegex("^[a-b].*@x\\.io$").names())
     }
+
 
     // ---- TRUE / FALSE ----
 
@@ -607,6 +614,7 @@ interface QueryCustomerRepository : ExposedCrudRepository<Customer, Long> {
 
     // IN / NOT_IN
     fun findByAgeIn(ages: Collection<Int>): List<Customer>
+    fun findByAgeIn(ages: IntArray): List<Customer>
     fun findByAgeIsIn(ages: Collection<Int>): List<Customer>
     fun findByAgeNotIn(ages: Collection<Int>): List<Customer>
     fun findByAgeIsNotIn(ages: Collection<Int>): List<Customer>
