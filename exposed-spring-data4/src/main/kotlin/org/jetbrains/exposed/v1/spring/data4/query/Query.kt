@@ -12,6 +12,10 @@ import org.jetbrains.exposed.v1.spring.data4.mapping.RowConverter
  *
  * If [block] returns an unmodified `selectAll()` query, only the columns needed by the projection are selected. Rows are
  * materialized while the repository method's transaction is active.
+ *
+ * In a native image, projection types are registered automatically when they appear in the repository method's return
+ * type. List types that are known only at runtime, for example from a generic method or a further mapping step, in
+ * [org.jetbrains.exposed.v1.spring.data4.ExposedProjections] on the repository interface.
  */
 inline fun <reified T : Any> ExposedBaseRepository<*, *>.query(noinline block: () -> Iterable<ResultRow>): List<T> =
     queryRows(T::class.java, block)
