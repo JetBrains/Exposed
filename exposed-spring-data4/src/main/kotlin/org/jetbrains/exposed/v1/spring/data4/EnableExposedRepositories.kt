@@ -31,6 +31,9 @@ import kotlin.reflect.KClass
  * Spring AOT can't find projection types that are known only at runtime, such as dynamic projections or a generic
  * `query<T> { }` result. List these types in [ExposedProjections] on the repository interface.
  *
+ * To build a GraalVM native image, use the Spring Boot 4 Data starter (`exposed-spring-boot4-data-starter`). This module
+ * registers the hints for the repositories only. The starter also registers the hints that Exposed itself needs.
+ *
  * @property value Alias for [basePackages].
  * @property basePackages Packages to scan for repository interfaces.
  * @property basePackageClasses Marker classes whose packages are scanned.

@@ -79,6 +79,10 @@ import kotlin.test.assertNotNull
  * must behave like the ones of a normally started context: CRUD, derived and paged queries, DTO and interface
  * projections, `query { }` default methods, a [Persistable] entity, auditing with named beans and an entity callback.
  *
+ * This covers Spring AOT on the JVM (`spring.aot.enabled=true`). It doesn't show that this module alone supports a
+ * native image: a native image also needs the runtime hints for Exposed itself, which only the Spring Boot 4 starters
+ * register.
+ *
  * The AOT processing itself must not open a database connection; [AotTestConfiguration] counts the data sources and
  * connections it creates.
  *
