@@ -3,6 +3,7 @@ package org.jetbrains.exposed.v1.spring.data4.aot
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.spring.data4.ExposedProjections
 import org.jetbrains.exposed.v1.spring.data4.ExposedRepository
+import org.slf4j.LoggerFactory
 import org.springframework.aop.SpringProxy
 import org.springframework.aot.generate.GenerationContext
 import org.springframework.aot.hint.MemberCategory
@@ -68,7 +69,16 @@ internal class ExposedRepositoryRegistrationAotProcessor : RepositoryRegistratio
 
     // methods whose return type can't be resolved (e.g. raw wrappers) have no static projection
     private fun returnedType(information: RepositoryInformation, method: Method): Class<*>? =
-        runCatching { information.getReturnedDomainClass(method) }.getOrNull()
+        runCatching { information.getReturnedDomainClass(method) }
+            .onFailure {
+                logger.debug(
+                    "No projection hints for {}, because its return type can't be resolved. " +
+                        "If the method returns a projection, list the projection type in @ExposedProjections.",
+                    method,
+                    it
+                )
+            }
+            .getOrNull()
 
     private fun isProjectionCandidate(type: Class<*>, domainType: Class<*>): Boolean =
         !type.isPrimitive &&
@@ -98,6 +108,8 @@ internal class ExposedRepositoryRegistrationAotProcessor : RepositoryRegistratio
     }
 
     private companion object {
+        private val logger = LoggerFactory.getLogger(ExposedRepositoryRegistrationAotProcessor::class.java)
+
         val CLASS_MEMBERS = Consumer<TypeHint.Builder> {
             it.withMembers(MemberCategory.INVOKE_DECLARED_CONSTRUCTORS, MemberCategory.INVOKE_DECLARED_METHODS, MemberCategory.ACCESS_DECLARED_FIELDS)
         }
