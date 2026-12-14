@@ -7,7 +7,6 @@ import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Import
 import org.springframework.core.annotation.AliasFor
 import org.springframework.data.repository.config.BootstrapMode
-import org.springframework.data.repository.config.DefaultRepositoryBaseClass
 import java.lang.annotation.Inherited
 import kotlin.reflect.KClass
 
@@ -34,8 +33,6 @@ annotation class EnableExposedRepositories(
     val repositoryImplementationPostfix: String = "Impl",
     @get:AliasFor(annotation = ExposedRepositoriesConfig::class, attribute = "repositoryFactoryBeanClass")
     val repositoryFactoryBeanClass: KClass<*> = ExposedRepositoryFactoryBean::class,
-    @get:AliasFor(annotation = ExposedRepositoriesConfig::class, attribute = "repositoryBaseClass")
-    val repositoryBaseClass: KClass<*> = DefaultRepositoryBaseClass::class,
     @get:AliasFor(annotation = ExposedRepositoriesConfig::class, attribute = "considerNestedRepositories")
     val considerNestedRepositories: Boolean = false,
     @get:AliasFor(annotation = ExposedRepositoriesConfig::class, attribute = "bootstrapMode")
