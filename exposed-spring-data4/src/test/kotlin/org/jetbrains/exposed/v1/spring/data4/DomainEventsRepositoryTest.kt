@@ -18,8 +18,6 @@ import org.springframework.context.event.EventListener
 import org.springframework.data.annotation.Transient
 import org.springframework.data.domain.AfterDomainEventPublication
 import org.springframework.data.domain.DomainEvents
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.EnableTransactionManagement
@@ -295,10 +293,7 @@ open class DomainEventsRepositoryTest {
 )
 open class DomainEventsTestConfiguration {
     @Bean
-    open fun dataSource(): DataSource = EmbeddedDatabaseBuilder()
-        .setType(EmbeddedDatabaseType.H2)
-        .generateUniqueName(true)
-        .build()
+    open fun dataSource(): DataSource = exposedTestDataSource()
 
     @Bean
     open fun transactionManager(dataSource: DataSource): PlatformTransactionManager =

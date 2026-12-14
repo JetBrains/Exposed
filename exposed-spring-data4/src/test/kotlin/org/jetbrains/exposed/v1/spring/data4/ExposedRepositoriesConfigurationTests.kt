@@ -10,8 +10,6 @@ import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.FilterType
 import org.springframework.data.repository.findByIdOrNull
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.EnableTransactionManagement
@@ -35,6 +33,7 @@ class ExposedRepositoriesConfigurationTests {
         assertEquals(saved, repository.findByIdOrNull(saved.id!!))
     }
 
+
     @Configuration
     @EnableTransactionManagement
     @EnableExposedRepositories(
@@ -50,15 +49,13 @@ class ExposedRepositoriesConfigurationTests {
     )
     open class CustomTransactionManagerConfiguration {
         @Bean
-        open fun dataSource(): DataSource = EmbeddedDatabaseBuilder()
-            .setType(EmbeddedDatabaseType.H2)
-            .generateUniqueName(true)
-            .build()
+        open fun dataSource(): DataSource = exposedTestDataSource()
 
         @Bean
         open fun customTransactionManager(dataSource: DataSource): PlatformTransactionManager =
             SpringTransactionManager(dataSource)
     }
+
 
     @ExposedRepository(table = Customers::class)
     interface CustomTransactionManagerRepository : ExposedCrudRepository<Customer, Long>

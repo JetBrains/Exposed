@@ -21,8 +21,6 @@ import org.springframework.context.annotation.FilterType
 import org.springframework.dao.IncorrectUpdateSemanticsDataAccessException
 import org.springframework.data.domain.Persistable
 import org.springframework.data.repository.findByIdOrNull
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.EnableTransactionManagement
@@ -226,10 +224,7 @@ open class PersistableRepositoryTest {
 )
 open class PersistableTestConfiguration {
     @Bean
-    open fun dataSource(): DataSource = EmbeddedDatabaseBuilder()
-        .setType(EmbeddedDatabaseType.H2)
-        .generateUniqueName(true)
-        .build()
+    open fun dataSource(): DataSource = exposedTestDataSource()
 
     @Bean
     open fun transactionManager(dataSource: DataSource): PlatformTransactionManager =

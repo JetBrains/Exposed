@@ -37,8 +37,6 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.FilterType
 import org.springframework.context.event.EventListener
 import org.springframework.core.annotation.Order
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.EnableTransactionManagement
@@ -647,10 +645,7 @@ private const val TICKET_PREFIX = "Ticket:"
 )
 open class EntityCallbackTestConfiguration {
     @Bean
-    open fun dataSource(): DataSource = EmbeddedDatabaseBuilder()
-        .setType(EmbeddedDatabaseType.H2)
-        .generateUniqueName(true)
-        .build()
+    open fun dataSource(): DataSource = exposedTestDataSource()
 
     @Bean
     open fun transactionManager(dataSource: DataSource): PlatformTransactionManager =

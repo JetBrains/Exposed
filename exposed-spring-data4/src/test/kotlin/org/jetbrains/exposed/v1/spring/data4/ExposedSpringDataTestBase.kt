@@ -9,19 +9,22 @@ import org.jetbrains.exposed.v1.javatime.timestamp
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.spring7.transaction.SpringTransactionManager
+import org.h2.engine.Mode
+import org.h2.jdbcx.JdbcDataSource
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.EnableTransactionManagement
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
+import java.util.UUID
+import kotlin.reflect.KMutableProperty1
+import kotlin.reflect.full.declaredMemberProperties
 import javax.sql.DataSource
 
 /**
@@ -37,6 +40,9 @@ abstract class ExposedSpringDataTestBase {
 
     @Autowired
     lateinit var tm: PlatformTransactionManager
+
+    @Autowired
+    protected lateinit var dataSource: DataSource
 
     /** The repository under test, also used by [seed]. */
     protected abstract val repository: ExposedCrudRepository<Customer, Long>
@@ -98,14 +104,38 @@ abstract class ExposedSpringDataTestBase {
 @EnableTransactionManagement
 open class SpringDataExposedTestConfiguration {
     @Bean
-    open fun dataSource(): DataSource = EmbeddedDatabaseBuilder()
-        .setType(EmbeddedDatabaseType.H2)
-        .generateUniqueName(true)
-        .build()
+    open fun dataSource(): DataSource = exposedTestDataSource()
 
     @Bean
     open fun transactionManager(dataSource: DataSource): PlatformTransactionManager =
         SpringTransactionManager(dataSource)
+}
+
+internal fun exposedTestDataSource(): DataSource {
+    val dialect = System.getProperty("exposed.test.dialects", "H2_V2").uppercase()
+    if (dialect == "H2_V2_MYSQL") {
+        Mode::class.declaredMemberProperties.firstOrNull { it.name == "convertInsertNullToZero" }?.let { property ->
+            @Suppress("UNCHECKED_CAST")
+            (property as KMutableProperty1<Mode, Boolean>).set(Mode.getInstance("MySQL"), false)
+        }
+    }
+    val options = when (dialect) {
+        "H2_V2_MYSQL" -> listOf("MODE=MySQL")
+        "H2_V2_MARIADB" -> listOf("MODE=MariaDB", "DATABASE_TO_LOWER=TRUE")
+        "H2_V2_PSQL" -> listOf("MODE=PostgreSQL", "DATABASE_TO_LOWER=TRUE", "DEFAULT_NULL_ORDERING=HIGH")
+        "H2_V2_ORACLE" -> listOf("MODE=Oracle", "DATABASE_TO_LOWER=TRUE", "DEFAULT_NULL_ORDERING=HIGH")
+        "H2_V2_SQLSERVER" -> listOf("MODE=MSSQLServer")
+        else -> emptyList()
+    }
+    val url = (listOf("DB_CLOSE_DELAY=-1", "DB_CLOSE_ON_EXIT=false") + options).joinToString(
+        separator = ";",
+        prefix = "jdbc:h2:mem:${UUID.randomUUID().toString().replace("-", "")};",
+    )
+    return JdbcDataSource().apply {
+        setURL(url)
+        user = "sa"
+        password = ""
+    }
 }
 
 object Customers : LongIdTable("customers") {

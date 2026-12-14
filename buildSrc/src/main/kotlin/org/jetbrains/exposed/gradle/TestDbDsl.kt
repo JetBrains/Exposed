@@ -28,6 +28,8 @@ class TestDb(val name: String) {
         return name != "h2_v2" || dialect != "H2_V2"
     }
 
+    internal fun runsSpringDataTests(dialect: String): Boolean = name == "h2_v2" && dialect.startsWith("H2_V2")
+
     internal fun ignoresPluginTests(dialect: String): Boolean {
         return name != "h2_v2" || dialect != "H2_V2"
     }
@@ -99,9 +101,14 @@ private fun formatDatabaseWithDialectTaskName(db: String, dialect: String): Stri
 }
 
 private fun Project.createDbTestTaskByDialect(db: TestDb, taskName: String, dialect: String): TaskProvider<Test> {
+    val testTask = tasks.named<Test>("test")
     return tasks.register<Test>(taskName) {
+        val standardTest = testTask.get()
         description = "Runs tests using ${db.name} database with $dialect dialect"
         group = "verification"
+        testClassesDirs = standardTest.testClassesDirs
+        classpath = standardTest.classpath
+        dependsOn("testClasses")
         systemProperties["exposed.test.name"] = db.name
         systemProperties["exposed.test.container"] = if (db.withContainer) db.container else "none"
         systemProperties["exposed.test.dialects"] = dialect
@@ -115,12 +122,15 @@ private fun Project.createDbTestTaskByDialect(db: TestDb, taskName: String, dial
                 // exposed-spring-data4,
                 // exposed-spring-boot4-data-starter
                 exclude(
-                    "org/jetbrains/exposed/v1/spring/*",
-                    "org/jetbrains/exposed/v1/spring/data4/**",
-                    "org/jetbrains/exposed/v1/spring7/*",
+                    "org/jetbrains/exposed/v1/spring/transaction/**",
+                    "org/jetbrains/exposed/v1/spring/boot/**",
+                    "org/jetbrains/exposed/v1/spring/boot4/**",
+                    "org/jetbrains/exposed/v1/spring7/transaction/**",
+                    "org/jetbrains/exposed/v1/spring7/reactive/transaction/**",
                     "org/jetbrains/exposed/v1/jdbc-template/*",
                     "org/jetbrains/exposed/v1/database-client/*",
                 )
+                if (!db.runsSpringDataTests(dialect)) exclude("org/jetbrains/exposed/v1/spring/data4/**")
                 isFailOnNoMatchingTests = false
             }
         }

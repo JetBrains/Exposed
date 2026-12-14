@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.assertNull
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
@@ -242,6 +243,7 @@ open class DerivedQueryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testRegex() {
+        assumeTrue(System.getProperty("exposed.test.dialects") != "H2_V2_SQLSERVER", "H2 SQL Server mode does not support REGEX")
         seed()
         assertEquals(listOf("Ann", "Bob"), repository.findByEmailMatches("^[a-b].*@x\\.io$").names())
         assertEquals(listOf("Ann", "Bob"), repository.findByEmailRegex("^[a-b].*@x\\.io$").names())
@@ -250,6 +252,7 @@ open class DerivedQueryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testRegexAcceptsPatternParameters() {
+        assumeTrue(System.getProperty("exposed.test.dialects") != "H2_V2_SQLSERVER", "H2 SQL Server mode does not support REGEX")
         seed()
         assertEquals(listOf("Ann", "Bob"), repository.findByEmailMatches(Pattern.compile("^[a-b].*@x\\.io$")).names())
     }
@@ -260,7 +263,6 @@ open class DerivedQueryTest : ExposedSpringDataTestBase() {
         val exception = assertThrows<IllegalArgumentException> { repository.findByEmailMatchesRegex(null) }
         assertEquals("REGEX query parameter must not be null", exception.message)
     }
-
 
     // ---- TRUE / FALSE ----
 

@@ -27,8 +27,6 @@ import org.springframework.data.annotation.Version
 import org.springframework.data.auditing.DateTimeProvider
 import org.springframework.data.domain.AuditorAware
 import org.springframework.data.repository.findByIdOrNull
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder
-import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.EnableTransactionManagement
@@ -437,10 +435,7 @@ class FixedDateTimeProvider : DateTimeProvider {
 /** Beans shared by all auditing contexts. The auditor and clock beans are also defined where auditing is disabled. */
 abstract class AuditingTestBeans {
     @Bean
-    open fun dataSource(): DataSource = EmbeddedDatabaseBuilder()
-        .setType(EmbeddedDatabaseType.H2)
-        .generateUniqueName(true)
-        .build()
+    open fun dataSource(): DataSource = exposedTestDataSource()
 
     @Bean
     open fun transactionManager(dataSource: DataSource): PlatformTransactionManager =
