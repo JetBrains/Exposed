@@ -275,6 +275,24 @@ open class DerivedQueryTest : ExposedSpringDataTestBase() {
         assertEquals(listOf("Ann"), repository.findByNameAndEmailAllIgnoreCase("ANN", "Ann@X.io").names())
     }
 
+    @Test
+    fun testInIgnoreCase() {
+        seed()
+        assertEquals(listOf("Ann", "Carla"), repository.findByNameInIgnoreCase(listOf("ANN", "carla")).names())
+    }
+
+    @Test
+    fun testNotInIgnoreCase() {
+        seed()
+        assertEquals(listOf("Bob", "Dan"), repository.findByNameNotInIgnoreCase(listOf("ann", "CARLA")).names())
+    }
+
+    @Test
+    fun testInAllIgnoreCase() {
+        seed()
+        assertEquals(listOf("Ann", "Carla"), repository.findByNameInAllIgnoreCase(listOf("ANN", "carla")).names())
+    }
+
     // ---- And / Or ----
 
     @Test
@@ -582,6 +600,9 @@ interface QueryCustomerRepository : ExposedCrudRepository<Customer, Long> {
     fun findByEmailStartingWithIgnoreCase(prefix: String): List<Customer>
     fun findByEmailEndingWithIgnoreCase(suffix: String): List<Customer>
     fun findByNameAndEmailAllIgnoreCase(name: String, email: String): List<Customer>
+    fun findByNameInIgnoreCase(names: Collection<String>): List<Customer>
+    fun findByNameNotInIgnoreCase(names: Collection<String>): List<Customer>
+    fun findByNameInAllIgnoreCase(names: Collection<String>): List<Customer>
 
     // And / Or
     fun findByActiveTrueAndAgeGreaterThan(age: Int): List<Customer>

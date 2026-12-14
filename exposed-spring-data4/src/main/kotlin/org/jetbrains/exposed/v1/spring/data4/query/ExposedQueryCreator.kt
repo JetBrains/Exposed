@@ -57,6 +57,8 @@ internal class ExposedQueryCreator(
             ENDING_WITH,
             CONTAINING,
             NOT_CONTAINING,
+            IN,
+            NOT_IN,
         )
 
         private const val ESCAPE_CHAR = '\\'
@@ -116,7 +118,9 @@ internal class ExposedQueryCreator(
             is Iterable<*> -> value.toList()
             is Array<*> -> value.toList()
             else -> listOf(value)
-        }.map { column.toDbValue(it) }
+        }.map { value ->
+            column.toDbValue(value).let { if (ignoreCase && it is String) it.lowercase() else it }
+        }
 
         val stringExpr = expr as Expression<String?>
         return when (part.type) {
@@ -135,8 +139,8 @@ internal class ExposedQueryCreator(
             ENDING_WITH -> stringExpr like (LikePattern("%", ESCAPE_CHAR) + LikePattern.ofLiteral(nextString(), ESCAPE_CHAR))
             CONTAINING -> stringExpr like containing(nextString())
             NOT_CONTAINING -> stringExpr notLike containing(nextString())
-            IN -> column inList nextCollection()
-            NOT_IN -> column notInList nextCollection()
+            IN -> expr inList nextCollection()
+            NOT_IN -> expr notInList nextCollection()
             REGEX -> stringExpr.regexp(stringParam(values.next() as String), caseSensitive = !ignoreCase)
             TRUE -> column eq true
             FALSE -> column eq false
