@@ -22,6 +22,7 @@ import org.jetbrains.exposed.v1.spring.data4.event.BeforeSaveCallback
 import org.jetbrains.exposed.v1.spring.data4.event.BeforeSaveEvent
 import org.jetbrains.exposed.v1.spring.data4.event.ExposedEntityEvent
 import org.jetbrains.exposed.v1.spring.data4.query.query
+import org.jetbrains.exposed.v1.spring.data4.query.queryOne
 import org.jetbrains.exposed.v1.spring7.transaction.SpringTransactionManager
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -607,7 +608,7 @@ open class EntityCallbackRepositoryTest {
             Shipments.selectAll().orderBy(Shipments.code).toList()
         }
 
-        fun oneByCode(code: String): Shipment = query {
+        fun oneByCode(code: String): Shipment = queryOne {
             Shipments.selectAll().where { Shipments.code eq code }.single()
         }
 

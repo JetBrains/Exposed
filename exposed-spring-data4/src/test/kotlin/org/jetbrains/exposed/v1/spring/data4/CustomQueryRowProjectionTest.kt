@@ -8,6 +8,8 @@ import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.spring.data4.query.query
+import org.jetbrains.exposed.v1.spring.data4.query.queryOne
+import org.jetbrains.exposed.v1.spring.data4.query.queryOneOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -332,15 +334,15 @@ interface RowProjectionCustomQueryRepository : ExposedCrudRepository<Customer, L
         Customers.select(Customers.name).orderBy(Customers.age).toList()
     }
 
-    fun rowToSummary(email: String): CustomerSummary = query {
+    fun rowToSummary(email: String): CustomerSummary = queryOne {
         Customers.selectAll().where { Customers.email eq email }.single()
     }
 
-    fun rowToNameOrNull(email: String): CustomerName? = query {
+    fun rowToNameOrNull(email: String): CustomerName? = queryOneOrNull {
         Customers.select(Customers.name).where { Customers.email eq email }.singleOrNull()
     }
 
-    fun rowToCustomerOrNull(email: String): Customer? = query {
+    fun rowToCustomerOrNull(email: String): Customer? = queryOneOrNull {
         Customers.selectAll().where { Customers.email eq email }.singleOrNull()
     }
 
@@ -352,7 +354,7 @@ interface RowProjectionCustomQueryRepository : ExposedCrudRepository<Customer, L
         Customers.selectAll().orderBy(Customers.age)
     }
 
-    fun rowToNameView(email: String): NameView = query {
+    fun rowToNameView(email: String): NameView = queryOne {
         Customers.selectAll().where { Customers.email eq email }.single()
     }
 
@@ -368,7 +370,7 @@ interface RowProjectionCustomQueryRepository : ExposedCrudRepository<Customer, L
         Customers.selectAll().orderBy(Customers.age)
     }
 
-    fun rawRow(email: String): ResultRow = query {
+    fun rawRow(email: String): ResultRow = queryOne {
         Customers.selectAll().where { Customers.email eq email }.single()
     }
 

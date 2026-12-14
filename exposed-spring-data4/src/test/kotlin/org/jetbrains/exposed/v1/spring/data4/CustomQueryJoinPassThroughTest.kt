@@ -11,7 +11,7 @@ import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.mapLazy
 import org.jetbrains.exposed.v1.jdbc.select
-import org.jetbrains.exposed.v1.spring.data4.query.query
+import org.jetbrains.exposed.v1.spring.data4.query.queryMapped
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -116,7 +116,7 @@ open class CustomQueryJoinPassThroughTest : ExposedSpringDataTestBase() {
 
 @ExposedRepository(table = Customers::class)
 interface JoinPassThroughCustomQueryRepository : ExposedCrudRepository<Customer, Long> {
-    fun orderLines(): List<CustomerOrderLine> = query {
+    fun orderLines(): List<CustomerOrderLine> = queryMapped {
         (Customers innerJoin CustomerOrders)
             .select(Customers.id, CustomerOrders.id, Customers.name, CustomerOrders.product, CustomerOrders.amount)
             .orderBy(Customers.name to SortOrder.ASC, CustomerOrders.id to SortOrder.ASC)
@@ -131,7 +131,7 @@ interface JoinPassThroughCustomQueryRepository : ExposedCrudRepository<Customer,
             }
     }
 
-    fun orderCounts(): List<CustomerOrderCount> = query {
+    fun orderCounts(): List<CustomerOrderCount> = queryMapped {
         val orderCount = CustomerOrders.id.count()
         (Customers leftJoin CustomerOrders)
             .select(Customers.name, orderCount)
@@ -140,7 +140,7 @@ interface JoinPassThroughCustomQueryRepository : ExposedCrudRepository<Customer,
             .map { CustomerOrderCount(it[Customers.name], it[orderCount]) }
     }
 
-    fun orderViewByEmail(email: String): CustomerOrderView = query {
+    fun orderViewByEmail(email: String): CustomerOrderView = queryMapped {
         val orderCount = CustomerOrders.id.count()
         val total = CustomerOrders.amount.sum()
         (Customers leftJoin CustomerOrders)
@@ -151,7 +151,7 @@ interface JoinPassThroughCustomQueryRepository : ExposedCrudRepository<Customer,
             .let { CustomerOrderView(it[Customers.name], it[Customers.email], it[orderCount], it[total]) }
     }
 
-    fun orderViewByEmailOrNull(email: String): CustomerOrderView? = query {
+    fun orderViewByEmailOrNull(email: String): CustomerOrderView? = queryMapped {
         val orderCount = CustomerOrders.id.count()
         val total = CustomerOrders.amount.sum()
         (Customers leftJoin CustomerOrders)
@@ -162,7 +162,7 @@ interface JoinPassThroughCustomQueryRepository : ExposedCrudRepository<Customer,
             ?.let { CustomerOrderView(it[Customers.name], it[Customers.email], it[orderCount], it[total]) }
     }
 
-    fun customerNamesWithOrderOver(amount: Int): List<String> = query {
+    fun customerNamesWithOrderOver(amount: Int): List<String> = queryMapped {
         (Customers innerJoin CustomerOrders)
             .select(Customers.name)
             .where { CustomerOrders.amount greater amount }
@@ -171,7 +171,7 @@ interface JoinPassThroughCustomQueryRepository : ExposedCrudRepository<Customer,
             .sorted()
     }
 
-    fun lazyOrderLines(): Iterable<CustomerOrderLine> = query {
+    fun lazyOrderLines(): Iterable<CustomerOrderLine> = queryMapped {
         (Customers innerJoin CustomerOrders)
             .select(Customers.id, CustomerOrders.id, Customers.name, CustomerOrders.product, CustomerOrders.amount)
             .orderBy(Customers.name)

@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalTypeInference::class)
-
 package org.jetbrains.exposed.v1.spring.data4.query
 
 import org.jetbrains.exposed.v1.core.ResultRow
@@ -8,58 +6,47 @@ import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.spring.data4.ExposedCrudRepository
 import org.jetbrains.exposed.v1.spring.data4.mapping.RowConverter
-import kotlin.experimental.ExperimentalTypeInference
 
 /**
- * Runs [block] and converts the returned rows to [T], which can be the entity, a DTO, a closed interface projection or [ResultRow].
+ * Runs [block] and converts its rows to [T], which may be the entity, a DTO, a closed interface projection or [ResultRow].
  *
- * If [block] returns an unmodified `selectAll()` query, only the columns the projection needs are selected.
+ * If [block] returns an unmodified `selectAll()` query, only the columns needed by the projection are selected. Rows are
+ * materialized while the repository method's transaction is active.
  */
-@OverloadResolutionByLambdaReturnType
-inline fun <reified T : Any> ExposedCrudRepository<*, *>.query(noinline block: () -> Iterable<ResultRow>): Iterable<T> =
+inline fun <reified T : Any> ExposedCrudRepository<*, *>.query(noinline block: () -> Iterable<ResultRow>): List<T> =
     queryRows(T::class.java, block)
 
-/** Runs [block] and converts the returned rows to [T], see the `Iterable<ResultRow>` overload. */
-@OverloadResolutionByLambdaReturnType
-@JvmName("queryList")
-inline fun <reified T : Any> ExposedCrudRepository<*, *>.query(noinline block: () -> List<ResultRow>): List<T> =
-    queryRows(T::class.java, block)
+/**
+ * Runs [block] and converts its row to [T], which may be the entity, a DTO, a closed interface projection or [ResultRow].
+ *
+ * The block must return one row; absence of a row is an error. Rows are materialized while the repository method's
+ * transaction is active.
+ */
+inline fun <reified T : Any> ExposedCrudRepository<*, *>.queryOne(noinline block: () -> ResultRow): T =
+    checkNotNull(queryRow(T::class.java, block)) { "queryOne { } expected one row, but no row was returned" }
 
-/** Runs [block] and converts the returned row to [T], see the `Iterable<ResultRow>` overload. */
-@OverloadResolutionByLambdaReturnType
-@JvmName("queryOne")
-inline fun <reified T : Any> ExposedCrudRepository<*, *>.query(noinline block: () -> ResultRow): T =
-    checkNotNull(queryRow(T::class.java, block))
-
-/** Runs [block] and converts the returned row to [T], or returns `null` if there is no row. */
-@OverloadResolutionByLambdaReturnType
-@JvmName("queryOneOrNull")
-inline fun <reified T : Any> ExposedCrudRepository<*, *>.query(noinline block: () -> ResultRow?): T? =
+/**
+ * Runs [block] and converts its row to [T], which may be the entity, a DTO, a closed interface projection or [ResultRow].
+ * Returns `null` when the block returns no row. Rows are materialized while the repository method's transaction is
+ * active.
+ */
+inline fun <reified T : Any> ExposedCrudRepository<*, *>.queryOneOrNull(noinline block: () -> ResultRow?): T? =
     queryRow(T::class.java, block)
 
-@OverloadResolutionByLambdaReturnType
-@JvmName("queryOneTyped")
-fun <T> ExposedCrudRepository<*, *>.query(block: () -> T): T {
+/**
+ * Runs [block] and returns its already-mapped result without applying entity or projection conversion.
+ *
+ * If the result is an [Iterable] that is not already a [Collection], it is materialized to a list while the repository
+ * method's transaction is active. This keeps lazy database results from escaping the transaction.
+ */
+@Suppress("UNCHECKED_CAST")
+fun <T> ExposedCrudRepository<*, *>.queryMapped(block: () -> T): T {
     requireContext()
-    return block()
-}
-
-@OverloadResolutionByLambdaReturnType
-@JvmName("queryManyIterable")
-fun <T> ExposedCrudRepository<*, *>.query(block: () -> Iterable<T>): Iterable<T> {
-    requireContext()
-    // read lazy results while the transaction of the repository method is still active
     return when (val result = block()) {
-        is Collection<T> -> result
-        else -> result.toList()
-    }
-}
-
-@OverloadResolutionByLambdaReturnType
-@JvmName("queryManyList")
-fun <T> ExposedCrudRepository<*, *>.query(block: () -> List<T>): List<T> {
-    requireContext()
-    return block()
+        is Collection<*> -> result
+        is Iterable<*> -> result.toList()
+        else -> result
+    } as T
 }
 
 @PublishedApi

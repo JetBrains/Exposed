@@ -14,6 +14,8 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.spring.data4.query.query
+import org.jetbrains.exposed.v1.spring.data4.query.queryMapped
+import org.jetbrains.exposed.v1.spring.data4.query.queryOne
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -482,7 +484,7 @@ open class CustomQueryTest : ExposedSpringDataTestBase() {
     fun testProjectionOutsideRepositoryMethodFails() {
         seed()
         val error = assertThrows<IllegalStateException> {
-            val result: List<String> = repository.query { Customers.select(Customers.name).map { it[Customers.name] } }
+            val result: List<String> = repository.queryMapped { Customers.select(Customers.name).map { it[Customers.name] } }
             result
         }
         assertTrue(error.message!!.contains("default method"))
@@ -557,15 +559,15 @@ interface CustomQueryRepository : ExposedCrudRepository<Customer, Long> {
         Customers.selectAll().where { Customers.age less age }
     }
 
-    fun byEmail(email: String): Customer = query {
+    fun byEmail(email: String): Customer = queryOne {
         Customers.selectAll().where { Customers.email eq email }.single()
     }
 
-    fun singleOlderThan(age: Int): Customer = query {
+    fun singleOlderThan(age: Int): Customer = queryOne {
         Customers.selectAll().where { Customers.age greater age }.single()
     }
 
-    fun oldest(): Customer = query {
+    fun oldest(): Customer = queryOne {
         Customers.selectAll().orderBy(Customers.age, SortOrder.DESC).limit(1).single()
     }
 
@@ -618,84 +620,84 @@ interface CustomQueryRepository : ExposedCrudRepository<Customer, Long> {
 
     // ---- Projections ----
 
-    fun projectedNames(): List<CustomerName> = query {
+    fun projectedNames(): List<CustomerName> = queryMapped {
         Customers.select(Customers.name).map { CustomerName(it[Customers.name]) }
     }
 
-    fun summariesOlderThan(age: Int): List<CustomerSummary> = query {
+    fun summariesOlderThan(age: Int): List<CustomerSummary> = queryMapped {
         Customers.select(Customers.name, Customers.email, Customers.age)
             .where { Customers.age greater age }
             .orderBy(Customers.age)
             .map { CustomerSummary(it[Customers.name], it[Customers.email], it[Customers.age]) }
     }
 
-    fun nicknames(): List<CustomerNickname> = query {
+    fun nicknames(): List<CustomerNickname> = queryMapped {
         Customers.select(Customers.name, Customers.nickname)
             .orderBy(Customers.age)
             .map { CustomerNickname(it[Customers.name], it[Customers.nickname]) }
     }
 
-    fun namesByAgeDescending(): List<String> = query {
+    fun namesByAgeDescending(): List<String> = queryMapped {
         Customers.select(Customers.name).orderBy(Customers.age, SortOrder.DESC).map { it[Customers.name] }
     }
 
-    fun ages(): List<Int> = query {
+    fun ages(): List<Int> = queryMapped {
         Customers.select(Customers.age).orderBy(Customers.age).map { it[Customers.age] }
     }
 
-    fun namesPage(limit: Int, offset: Long): List<String> = query {
+    fun namesPage(limit: Int, offset: Long): List<String> = queryMapped {
         Customers.select(Customers.name).orderBy(Customers.age).limit(limit).offset(offset).map { it[Customers.name] }
     }
 
-    fun nameAndActive(): List<Pair<String, Boolean>> = query {
+    fun nameAndActive(): List<Pair<String, Boolean>> = queryMapped {
         Customers.select(Customers.name, Customers.active).orderBy(Customers.age).map { it[Customers.name] to it[Customers.active] }
     }
 
-    fun emailDomains(): Iterable<String> = query {
+    fun emailDomains(): Iterable<String> = queryMapped {
         Customers.select(Customers.email).map { it[Customers.email].substringAfter('@') }.toSet()
     }
 
-    fun namesYoungerThanLazy(age: Int): Iterable<String> = query {
+    fun namesYoungerThanLazy(age: Int): Iterable<String> = queryMapped {
         Customers.select(Customers.name).where { Customers.age less age }.mapLazy { it[Customers.name] }
     }
 
-    fun summaryByEmail(email: String): CustomerSummary = query {
+    fun summaryByEmail(email: String): CustomerSummary = queryMapped {
         Customers.select(Customers.name, Customers.email, Customers.age)
             .where { Customers.email eq email }
             .single()
             .let { CustomerSummary(it[Customers.name], it[Customers.email], it[Customers.age]) }
     }
 
-    fun nameByEmailOrNull(email: String): CustomerName? = query {
+    fun nameByEmailOrNull(email: String): CustomerName? = queryMapped {
         Customers.select(Customers.name)
             .where { Customers.email eq email }
             .singleOrNull()
             ?.let { CustomerName(it[Customers.name]) }
     }
 
-    fun countActive(): Long = query {
+    fun countActive(): Long = queryMapped {
         Customers.selectAll().where { Customers.active eq true }.count()
     }
 
-    fun maxAge(): Int? = query {
+    fun maxAge(): Int? = queryMapped {
         val maxAge = Customers.age.max()
         Customers.select(maxAge).single()[maxAge]
     }
 
-    fun countByActive(): Map<Boolean, Long> = query {
+    fun countByActive(): Map<Boolean, Long> = queryMapped {
         val count = Customers.id.count()
         Customers.select(Customers.active, count)
             .groupBy(Customers.active)
             .associate { it[Customers.active] to it[count] }
     }
 
-    fun nicknameOf(email: String): String? = query {
+    fun nicknameOf(email: String): String? = queryMapped {
         Customers.select(Customers.nickname).where { Customers.email eq email }.single()[Customers.nickname]
     }
 
     fun entitiesAndNames(): Pair<List<Customer>, List<String>> {
         val entities = customQuery()
-        val names: List<String> = query {
+        val names: List<String> = queryMapped {
             Customers.select(Customers.name).where { Customers.age greaterEq 30 }.map { it[Customers.name] }
         }
         return entities to names
@@ -703,7 +705,7 @@ interface CustomQueryRepository : ExposedCrudRepository<Customer, Long> {
 
     fun namesOlderThanAgeOf(name: String): List<String> {
         val reference = checkNotNull(findByName(name))
-        return query {
+        return queryMapped {
             Customers.select(Customers.name)
                 .where { Customers.age greater reference.age }
                 .orderBy(Customers.age)
@@ -711,19 +713,19 @@ interface CustomQueryRepository : ExposedCrudRepository<Customer, Long> {
         }
     }
 
-    fun constantProjection(): List<CustomerName> = query { listOf(CustomerName("constant")) }
+    fun constantProjection(): List<CustomerName> = queryMapped { listOf(CustomerName("constant")) }
 
-    fun projectionVia(other: CrudCustomerRepository): List<String> = other.query {
+    fun projectionVia(other: CrudCustomerRepository): List<String> = other.queryMapped {
         Customers.select(Customers.name).map { it[Customers.name] }
     }
 
-    fun failingProjection(): List<String> = query {
+    fun failingProjection(): List<String> = queryMapped {
         check(Customers.selectAll().empty()) { "boom" }
         Customers.select(Customers.name).map { it[Customers.name] }
     }
 
     @Transactional
-    fun deactivateOlderThanReturningCount(age: Int): Int = query {
+    fun deactivateOlderThanReturningCount(age: Int): Int = queryMapped {
         Customers.update({ Customers.age greaterEq age }) { it[Customers.active] = false }
     }
 }
