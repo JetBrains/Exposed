@@ -262,8 +262,7 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
 
     private fun assertRestricted(delete: () -> Unit) {
         val exception = assertThrows<Exception> { delete() }
-        val messages = generateSequence<Throwable>(exception) { it.cause }.mapNotNull { it.message }.toList()
-        assertTrue(messages.any { "Referential integrity constraint violation" in it }) { messages.toString() }
+        assertTrue(isIntegrityConstraintViolation(exception)) { exception.toString() }
     }
 
     // ---- derived queries through inferred relations ----

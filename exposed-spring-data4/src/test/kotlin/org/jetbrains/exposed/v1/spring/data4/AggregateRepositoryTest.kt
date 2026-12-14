@@ -386,11 +386,10 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testDeleteOfReferencedRowWithoutOnDeleteRuleFails() {
-        // Purchases.buyer declares no onDelete, so the database default (H2: RESTRICT) rejects deleting a referenced buyer
+        // Purchases.buyer declares no onDelete, so the database rejects the delete of a referenced buyer
         val saved = purchases.save(purchase("first", buyer("Ann")))
         val exception = assertThrows<Exception> { buyers.deleteById(saved.buyer.id!!) }
-        val messages = generateSequence<Throwable>(exception) { it.cause }.mapNotNull { it.message }.toList()
-        assertTrue(messages.any { "Referential integrity constraint violation" in it }) { messages.toString() }
+        assertTrue(isIntegrityConstraintViolation(exception)) { exception.toString() }
         assertEquals(saved, purchases.findById(saved.id!!).get())
         assertEquals(1L, buyers.count())
     }

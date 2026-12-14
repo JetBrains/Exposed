@@ -22,6 +22,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.EnableTransactionManagement
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import java.sql.SQLException
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
@@ -148,6 +149,10 @@ open class SpringDataExposedTestConfiguration {
     open fun transactionManager(dataSource: DataSource): PlatformTransactionManager =
         SpringTransactionManager(dataSource)
 }
+
+/** Whether a database rejected a statement because of a constraint: an SQL state of class 23 in [exception] or its causes. */
+internal fun isIntegrityConstraintViolation(exception: Throwable): Boolean =
+    generateSequence(exception) { it.cause }.any { it is SQLException && it.sqlState?.startsWith("23") == true }
 
 internal fun exposedTestDataSource(): DataSource {
     val dialect = System.getProperty("exposed.test.dialects", "H2_V2").uppercase()
