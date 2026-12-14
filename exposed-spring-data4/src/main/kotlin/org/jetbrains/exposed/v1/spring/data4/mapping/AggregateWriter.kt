@@ -192,13 +192,15 @@ internal class AggregateWriter(private val table: Table, private val type: Class
     ): List<Any> {
         fun keyOf(values: (Column<*>) -> Any?) = identity.map { values(it).unwrapEntityId() }
         val existingByKey = existing.associateBy { row -> keyOf { row[it] } }
-        val kept = HashSet<List<Any?>>()
+        val desiredKeys = desired.map { (_, values) -> keyOf { values[it] } }
+        // Orphan removal comes first, because a new row can have the unique values of a row that it replaces.
+        // Only the rows themselves are deleted, the rows they own follow the ON DELETE rule of their foreign key.
+        deleteRows(identity, (existingByKey.keys - desiredKeys.toSet()).toList())
         val savedElements = ArrayList<Any>(desired.size)
-        desired.forEach { (element, values) ->
-            val key = keyOf { values[it] }
+        desired.forEachIndexed { index, (element, values) ->
+            val key = desiredKeys[index]
             val known = key.none { it == null }
             val updated = known && run {
-                kept += key
                 val changed = values.filterKeys { it !in identity }
                 changed.isEmpty() && existingByKey.containsKey(key) || changed.isNotEmpty() && table.update({ matches(identity, key) }) { it.fill(changed) } > 0
             }
@@ -209,11 +211,17 @@ internal class AggregateWriter(private val table: Table, private val type: Class
                 values[column] ?: row?.getOrNull(column) ?: inserted?.let { runCatching { it[column] }.getOrNull() }
             }
         }
-        // orphan removal: only the rows themselves are deleted, the rows they own follow their foreign key's ON DELETE
-        existing.filter { keyOf { column -> it[column] } !in kept }.forEach { row ->
-            table.deleteWhere { matches(identity, keyOf { row[it] }) }
-        }
         return savedElements
+    }
+
+    /** Deletes the rows with the [keys], the values of the [identity] columns: with one statement for a single column. */
+    @Suppress("UNCHECKED_CAST")
+    private fun deleteRows(identity: List<Column<*>>, keys: List<List<Any?>>) {
+        val single = identity.singleOrNull() as Column<Any?>?
+        if (single == null) return keys.forEach { key -> table.deleteWhere { matches(identity, key) } }
+        keys.chunked(IN_LIST_CHUNK_SIZE).forEach { chunk ->
+            table.deleteWhere { single inList chunk.map { single.toDbValue(it.single()) } }
+        }
     }
 
     private fun syncByValues(

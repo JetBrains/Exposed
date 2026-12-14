@@ -234,6 +234,24 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testSaveReplacesAnOwnedRowThatHasTheSameUniqueValue() {
+        SchemaUtils.create(Baskets, BasketItems)
+        val baskets = ExposedRepositoryFactory(tables = ExposedTableRegistry(listOf(BasketItems))).getRepository(BasketRepository::class.java)
+        val saved = baskets.save(Basket(name = "first", items = listOf(BasketItem(article = "Pen", quantity = 1), BasketItem(article = "Ink", quantity = 1))))
+        val (pen, ink) = saved.items
+
+        // the new Pen has no id, so it replaces the stored Pen: the stored row must be deleted before the new one is inserted
+        val statements = captureSql { baskets.save(saved.copy(items = listOf(BasketItem(article = "Pen", quantity = 2)))) }
+
+        val stored = BasketItems.selectAll().single()
+        assertEquals("Pen" to 2, stored[BasketItems.article] to stored[BasketItems.quantity])
+        assertTrue(stored[BasketItems.id].value != pen.id && stored[BasketItems.id].value != ink.id)
+        // both orphans are deleted with one statement
+        assertEquals(1, statements.count { it.startsWith("DELETE") }) { statements.joinToString("\n") }
+        SchemaUtils.drop(BasketItems, Baskets)
+    }
+
+    @Test
     fun testSaveMatchesOwnedRowsWithoutKeyByValue() {
         val saved = purchases.save(
             purchase("first", buyer("Ann")).copy(notes = listOf(PurchaseNote("fast"), PurchaseNote("fast"), PurchaseNote("cheap")))
@@ -429,6 +447,28 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @ExposedRepository(table = Purchases::class)
     interface PlainPurchaseRepository : ExposedCrudRepository<Purchase, Long>
+
+    object Baskets : LongIdTable("baskets") {
+        val name = varchar("name", 255)
+    }
+
+    /** An article is in a basket at most once. */
+    object BasketItems : LongIdTable("basket_items") {
+        val basket = reference("basket_id", Baskets, onDelete = ReferenceOption.CASCADE)
+        val article = varchar("article", 255)
+        val quantity = integer("quantity")
+
+        init {
+            uniqueIndex(basket, article)
+        }
+    }
+
+    data class BasketItem(val id: Long? = null, val article: String, val quantity: Int)
+
+    data class Basket(val id: Long? = null, val name: String, val items: List<BasketItem> = emptyList())
+
+    @ExposedRepository(table = Baskets::class)
+    interface BasketRepository : ExposedCrudRepository<Basket, Long>
 
     object Warehouses : LongIdTable("warehouses") {
         val name = varchar("name", 255)
