@@ -14,6 +14,7 @@ import org.springframework.dao.IncorrectUpdateSemanticsDataAccessException
 import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
+import org.springframework.data.domain.Persistable
 import org.springframework.data.domain.Sort
 import org.springframework.data.repository.core.EntityInformation
 import org.springframework.data.support.PageableExecutionUtils
@@ -31,6 +32,10 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
     private val entityConverter = projectionResolver.entityConverter
     private val lifecycle = projectionResolver.lifecycle
     private val versionColumn: Column<Any?>? = metadata.versionColumn
+    private val idIsPrimitive: Boolean = metadata.persistentEntity
+        .getPersistentProperty(metadata.idProperty)
+        ?.type
+        ?.isPrimitive == true
 
     /**
      * New entities are inserted with one batch insert per shape (with or without an assigned id), existing ones are updated
@@ -49,7 +54,7 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         val toSave = passed.map(::prepareSave)
         val ids = arrayOfNulls<Any>(toSave.size) as Array<ID?>
         val (newIndices, existingIndices) = toSave.indices.partition { isNew[it] }
-        newIndices.groupBy { entityInformation.getId(toSave[it]) != null }.values.forEach { indices ->
+        newIndices.groupBy { idForInsert(toSave[it]) != null }.values.forEach { indices ->
             insertRows(indices.map(toSave::get)).forEachIndexed { i, id -> ids[indices[i]] = id }
         }
         existingIndices.forEach { ids[it] = updateRow(toSave[it]) }
@@ -149,8 +154,14 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
 
     private fun writeInsert(statement: UpdateBuilder<*>, entity: T) {
         projectionResolver.fillInsert(statement, entity)
-        entityInformation.getId(entity)?.let { statement[table.id] = it }
+        idForInsert(entity)?.let { statement[table.id] = it }
         versionColumn?.let { statement[it] = metadata.initialVersion() }
+    }
+
+    private fun idForInsert(entity: T): ID? {
+        val id = entityInformation.getId(entity) ?: return null
+        val isPrimitiveZero = entity !is Persistable<*> && idIsPrimitive && id is Number && id.toLong() == 0L
+        return if (isPrimitiveZero) null else id
     }
 
     private fun updateRow(entity: T): ID {

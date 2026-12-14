@@ -71,6 +71,37 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testSaveWithPrimitiveZeroIdGeneratesIdAndUpdatesOnSecondSave() {
+        SchemaUtils.create(PrimitiveIdRecords)
+        try {
+            val saved = primitiveIdRepository.save(PrimitiveIdRecord(name = "first"))
+            assertTrue(saved.id != 0L)
+
+            val updated = primitiveIdRepository.save(saved.copy(name = "updated"))
+            assertEquals(saved.id, updated.id)
+            assertEquals(1L, primitiveIdRepository.count())
+        } finally {
+            SchemaUtils.drop(PrimitiveIdRecords)
+        }
+    }
+
+    @Test
+    fun testSaveAllWithPrimitiveZeroIdsGeneratesDistinctIds() {
+        SchemaUtils.create(PrimitiveIdRecords)
+        try {
+            val saved = primitiveIdRepository.saveAll(
+                listOf(PrimitiveIdRecord(name = "first"), PrimitiveIdRecord(name = "second"))
+            )
+
+            assertTrue(saved.all { it.id != 0L })
+            assertEquals(2, saved.map { it.id }.distinct().size)
+            assertEquals(2L, primitiveIdRepository.count())
+        } finally {
+            SchemaUtils.drop(PrimitiveIdRecords)
+        }
+    }
+
+    @Test
     fun testFindByIdReturnsNullWhenMissing() {
         assertNull(repository.findByIdOrNull(42L))
     }
@@ -251,6 +282,9 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
 
     @Autowired
     private lateinit var defaultedValueRepository: DefaultedValueRepository
+
+    @Autowired
+    private lateinit var primitiveIdRepository: PrimitiveIdRecordRepository
 }
 
 @ExposedRepository(table = ScalarReferenceOrders::class)
@@ -271,6 +305,15 @@ object DefaultedValues : LongIdTable("defaulted_values") {
 }
 
 data class DefaultedValue(val id: Long? = null, val value: String? = null)
+
+@ExposedRepository(table = PrimitiveIdRecords::class)
+interface PrimitiveIdRecordRepository : ExposedCrudRepository<PrimitiveIdRecord, Long>
+
+object PrimitiveIdRecords : LongIdTable("primitive_id_records") {
+    val name = varchar("name", 255)
+}
+
+data class PrimitiveIdRecord(val id: Long = 0, val name: String)
 
 /** Only the inherited base methods, no derived queries. */
 @ExposedRepository(table = Customers::class)
