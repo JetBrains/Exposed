@@ -1,8 +1,6 @@
 package org.jetbrains.exposed.v1.spring.data4.aot
 
 import org.jetbrains.exposed.v1.spring.data4.EnableExposedRepositories
-import org.jetbrains.exposed.v1.spring.data4.ExposedBaseRepository
-import org.jetbrains.exposed.v1.spring.data4.ExposedCrudRepository
 import org.jetbrains.exposed.v1.spring.data4.ExposedRepository
 import org.jetbrains.exposed.v1.spring.data4.auditing.EnableExposedAuditing
 import org.jetbrains.exposed.v1.spring.data4.auditing.ExposedAuditingCallback
@@ -44,8 +42,6 @@ internal class ExposedSpringDataRuntimeHints : RuntimeHintsRegistrar {
 
         // repository methods are invoked reflectively on the base implementation
         reflection.registerType(SimpleExposedRepository::class.java, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS, MemberCategory.INVOKE_PUBLIC_METHODS)
-        reflection.registerType(ExposedBaseRepository::class.java, MemberCategory.INVOKE_PUBLIC_METHODS)
-        reflection.registerType(ExposedCrudRepository::class.java, MemberCategory.INVOKE_PUBLIC_METHODS)
 
         // EntityCallbacks looks up the callback method on the callback interface and invokes it reflectively
         listOf(
