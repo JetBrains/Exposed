@@ -41,11 +41,11 @@ class ExposedMappingContextTest {
     }
 
     @Test
-    fun testIdAnnotationWinsOverPropertyNamedId() {
+    fun testIdAnnotationMapsDifferentPropertyNameToTableId() {
         assertEquals("key", entity(ExplicitIdItem::class.java).idProperty?.name)
-        // the id column of an IdTable is the property `id`, so a different @Id property can't be mapped
-        val error = assertThrows<IllegalStateException> { metadata(Items, ExplicitIdItem::class.java) }
-        assertTrue(error.message!!.contains("'key'")) { error.message }
+        val metadata = metadata(Items, ExplicitIdItem::class.java)
+        assertEquals("key", metadata.idProperty)
+        assertEquals(Items.id, metadata.requireColumn("key"))
     }
 
     @Test
@@ -134,7 +134,7 @@ object Items : LongIdTable("items") {
     val note = varchar("note", 255).nullable()
 }
 
-data class ExplicitIdItem(@Id val key: Long?, val id: Long, val name: String)
+data class ExplicitIdItem(@Id val key: Long? = null, val name: String, val note: String? = null)
 
 class CreatedItem(val id: Long?, val name: String, val createdWithAnnotatedConstructor: Boolean) {
     var note: String? = null

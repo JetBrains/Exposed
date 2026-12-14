@@ -32,6 +32,9 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
     @Autowired
     override lateinit var repository: CrudCustomerRepository
 
+    @Autowired
+    private lateinit var explicitIdItemRepository: ExplicitIdItemRepository
+
     // ---- CRUD ----
 
     @Test
@@ -39,6 +42,19 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
         val saved = repository.save(Customer(name = "Ann", email = "ann@x.io"))
         assertNotNull(saved.id)
         assertEquals(saved, repository.findByIdOrNull(saved.id))
+    }
+
+    @Test
+    fun testSaveMapsAnnotatedIdWithAnotherNameToTableId() {
+        SchemaUtils.create(Items)
+        try {
+            val saved = explicitIdItemRepository.save(ExplicitIdItem(name = "item"))
+
+            assertNotNull(saved.key)
+            assertEquals(saved, explicitIdItemRepository.findByIdOrNull(saved.key!!))
+        } finally {
+            SchemaUtils.drop(Items)
+        }
     }
 
     @Test
@@ -344,6 +360,9 @@ object PrimitiveIdRecords : LongIdTable("primitive_id_records") {
 }
 
 data class PrimitiveIdRecord(val id: Long = 0, val name: String)
+
+@ExposedRepository(table = Items::class)
+interface ExplicitIdItemRepository : ExposedCrudRepository<ExplicitIdItem, Long>
 
 /** Only the inherited base methods, no derived queries. */
 @ExposedRepository(table = Customers::class)

@@ -13,7 +13,8 @@ import kotlin.reflect.jvm.isAccessible
  * Connects an entity class, as described by the [ExposedMappingContext], to its table: which property is stored in which column.
  *
  * A property is mapped if it is a persistent property of [persistentEntity] and the table object has a [Column] property
- * with the same Kotlin name. [Column.name] can't be used for this, because it is the SQL name (e.g. `created_at`).
+ * with the same Kotlin name; the entity's ID property maps to [IdTable.id] even when the names differ. [Column.name] can't
+ * be used for this, because it is the SQL name (e.g. `created_at`).
  * Everything about the class itself (id and version property, reading and writing values) comes from [persistentEntity].
  */
 internal class EntityMetadata<T : Any, ID : Any>(
@@ -23,14 +24,21 @@ internal class EntityMetadata<T : Any, ID : Any>(
     val domainType: KClass<T> = persistentEntity.type.kotlin
 
     private val properties: Map<String, ExposedPersistentProperty> = persistentEntity.associateBy { it.name }
+    private val declaredIdProperty = persistentEntity.idProperty?.name
 
     @Suppress("UNCHECKED_CAST")
     private val columnsByProperty: Map<String, Column<Any?>> = table::class.memberProperties
-        .filter { it.name in properties && it.returnType.isSubtypeOf(Column::class.starProjectedType) }
-        .associate {
-            it.isAccessible = true
-            it.name to it.getter.call(table) as Column<Any?>
+        .filter { it.returnType.isSubtypeOf(Column::class.starProjectedType) }
+        .mapNotNull { tableProperty ->
+            tableProperty.isAccessible = true
+            val column = tableProperty.getter.call(table) as Column<Any?>
+            val propertyName = when {
+                column == table.id -> declaredIdProperty ?: tableProperty.name.takeIf { it in properties }
+                else -> tableProperty.name.takeIf { it in properties }
+            }
+            propertyName?.let { it to column }
         }
+        .toMap()
 
     private val propertiesByColumn: Map<Column<*>, String> = columnsByProperty.entries.associate { (property, column) -> column to property }
 
@@ -44,8 +52,8 @@ internal class EntityMetadata<T : Any, ID : Any>(
         val byColumn = checkNotNull(propertiesByColumn[table.id]) {
             "${domainType.simpleName} has no property for the id column of table ${table.tableName}"
         }
-        val declared = persistentEntity.idProperty?.name
-        check(declared == null || declared == byColumn) {
+        check(declaredIdProperty == null || declaredIdProperty == byColumn) {
+            val declared = declaredIdProperty
             "The id property of ${domainType.simpleName} is '$declared', but the id column of table ${table.tableName} is stored in '$byColumn'"
         }
         byColumn
