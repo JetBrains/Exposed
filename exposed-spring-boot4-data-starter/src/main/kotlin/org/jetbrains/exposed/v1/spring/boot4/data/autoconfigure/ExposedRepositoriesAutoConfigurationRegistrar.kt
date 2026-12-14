@@ -14,7 +14,7 @@ import org.springframework.data.repository.config.RepositoryConfigurationExtensi
  * [EnableExposedRepositories] was declared on the Spring Boot application class.
  */
 @OptIn(InternalApi::class)
-internal class ExposedRepositoriesRegistrar : AbstractRepositoryConfigurationSourceSupport() {
+internal class ExposedRepositoriesAutoConfigurationRegistrar : AbstractRepositoryConfigurationSourceSupport() {
     private var bootstrapMode: BootstrapMode = BootstrapMode.DEFAULT
 
     override fun getAnnotation(): Class<out Annotation> = ExposedRepositoriesConfig::class.java

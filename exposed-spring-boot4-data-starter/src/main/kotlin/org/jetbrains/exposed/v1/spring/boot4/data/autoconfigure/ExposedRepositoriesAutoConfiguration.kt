@@ -34,7 +34,7 @@ import javax.sql.DataSource
     value = [ExposedRepositoryConfigExtension::class]
 )
 @ConditionalOnBooleanProperty(name = ["spring.data.exposed.repositories.enabled"], matchIfMissing = true)
-@Import(ExposedRepositoriesRegistrar::class)
+@Import(ExposedRepositoriesAutoConfigurationRegistrar::class)
 open class ExposedRepositoriesAutoConfiguration
 
 private const val EXPOSED_REPOSITORY_FACTORY_BEAN_CLASS_NAME =
