@@ -50,28 +50,38 @@ internal class ExposedTableRegistry(tables: Collection<Table>) {
         fun scan(basePackages: Collection<String>, classLoader: ClassLoader?): ExposedTableRegistry {
             val scanner = TableScanner()
             classLoader?.let { scanner.resourceLoader = DefaultResourceLoader(it) }
-            val tables = basePackages.distinct()
+            val classNames = basePackages.distinct()
                 .flatMap { scanner.findCandidateComponents(it) }
                 .mapNotNull { it.beanClassName }
-                .distinct()
-                .mapNotNull { tableObject(it, classLoader) }
-            return ExposedTableRegistry(tables)
+            return of(classNames, classLoader)
         }
 
-        /** The object instance of the class [className], or `null` if the class is not a Kotlin object. */
-        private fun tableObject(className: String, classLoader: ClassLoader?): Table? {
-            val type = ClassUtils.forName(className, classLoader)
+        /**
+         * The registry of the [Table] objects with the class names [classNames]. It doesn't scan the class path.
+         * Classes that are not table objects are skipped.
+         *
+         * @throws IllegalStateException if the initializer of a table object fails
+         */
+        fun of(classNames: Collection<String>, classLoader: ClassLoader?): ExposedTableRegistry =
+            ExposedTableRegistry(classNames.distinct().mapNotNull { tableObject(ClassUtils.forName(it, classLoader)) })
+
+        /**
+         * The object instance of the class [type], or `null` if the class is not a Kotlin object or not a [Table].
+         *
+         * @throws IllegalStateException if the initializer of the object fails
+         */
+        fun tableObject(type: Class<*>): Table? {
             val field = objectField(type) ?: return null
             ReflectionUtils.makeAccessible(field)
             return try {
                 field.get(null) as? Table
             } catch (e: ExceptionInInitializerError) {
-                throw IllegalStateException("The initializer of the table object $className failed: ${e.cause ?: e}", e.cause ?: e)
+                throw IllegalStateException("The initializer of the table object ${type.name} failed: ${e.cause ?: e}", e.cause ?: e)
             }
         }
 
         /** The static field that holds the instance of the object [type]: `INSTANCE`, or the field of a companion object in its outer class. */
-        private fun objectField(type: Class<*>): Field? {
+        fun objectField(type: Class<*>): Field? {
             fun Field.holds(type: Class<*>) = Modifier.isStatic(modifiers) && this.type == type
             return type.declaredFields.singleOrNull { it.name == "INSTANCE" && it.holds(type) }
                 ?: type.declaringClass?.declaredFields?.singleOrNull { it.name == type.simpleName && it.holds(type) }

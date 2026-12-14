@@ -18,7 +18,8 @@ import org.springframework.aot.hint.RuntimeHintsRegistrar
  * Runtime hints for the fixed infrastructure of Exposed Spring Data, registered through `META-INF/spring/aot.factories`.
  *
  * The hints for the tables, entities and projections of the repositories of an application are registered per repository by
- * [ExposedRepositoryRegistrationAotProcessor].
+ * [ExposedRepositoryRegistrationAotProcessor]. The hints for the table objects in the base packages of the repositories are
+ * registered by [ExposedTableRegistryAotProcessor].
  */
 internal class ExposedSpringDataRuntimeHints : RuntimeHintsRegistrar {
     override fun registerHints(hints: RuntimeHints, classLoader: ClassLoader?) {
