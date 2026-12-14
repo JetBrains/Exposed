@@ -7,7 +7,7 @@ plugins {
     kotlin("jvm")
 
     alias(libs.plugins.dokka)
-    kotlin("plugin.spring")
+    alias(libs.plugins.spring)
 }
 
 repositories {
