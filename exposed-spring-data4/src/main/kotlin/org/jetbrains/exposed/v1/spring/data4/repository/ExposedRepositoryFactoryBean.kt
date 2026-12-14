@@ -1,6 +1,6 @@
 package org.jetbrains.exposed.v1.spring.data4.repository
 
-import org.jetbrains.exposed.v1.spring.data4.ExposedCrudRepository
+import org.jetbrains.exposed.v1.spring.data4.ExposedBaseRepository
 import org.jetbrains.exposed.v1.spring.data4.auditing.ExposedAuditingRegistrar
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappingContext
 import org.springframework.beans.factory.BeanFactory
@@ -10,7 +10,7 @@ import org.springframework.data.mapping.callback.EntityCallbacks
 import org.springframework.data.repository.core.support.RepositoryFactorySupport
 import org.springframework.data.repository.core.support.TransactionalRepositoryFactoryBeanSupport
 
-internal class ExposedRepositoryFactoryBean<T : ExposedCrudRepository<S, ID>, S : Any, ID : Any>(
+internal class ExposedRepositoryFactoryBean<T : ExposedBaseRepository<S, ID>, S : Any, ID : Any>(
     repositoryInterface: Class<T>
 ) : TransactionalRepositoryFactoryBeanSupport<T, S, ID>(repositoryInterface) {
     private var mappingContext: ExposedMappingContext? = null

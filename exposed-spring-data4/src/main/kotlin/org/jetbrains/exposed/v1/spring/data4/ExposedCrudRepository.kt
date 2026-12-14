@@ -12,5 +12,6 @@ import org.springframework.transaction.annotation.Transactional
 @NoRepositoryBean
 @Transactional(readOnly = true)
 interface ExposedCrudRepository<T : Any, ID : Any> :
+    ExposedBaseRepository<T, ID>,
     ListCrudRepository<T, ID>,
     ListPagingAndSortingRepository<T, ID>

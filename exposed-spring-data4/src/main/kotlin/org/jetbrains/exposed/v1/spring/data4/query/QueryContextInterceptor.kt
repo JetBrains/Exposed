@@ -2,6 +2,7 @@ package org.jetbrains.exposed.v1.spring.data4.query
 
 import org.aopalliance.intercept.MethodInterceptor
 import org.aopalliance.intercept.MethodInvocation
+import org.jetbrains.exposed.v1.spring.data4.ExposedBaseRepository
 import org.jetbrains.exposed.v1.spring.data4.mapping.ProjectionResolver
 import org.springframework.aop.ProxyMethodInvocation
 
@@ -14,7 +15,7 @@ internal class QueryContextInterceptor(
         val proxy = (invocation as ProxyMethodInvocation).proxy
         return ExposedQueryContextHolder.withContext(
             ExposedQueryContext(
-                repository = proxy,
+                repository = proxy as ExposedBaseRepository<*, *>,
                 method = method,
                 projectionResolver = projectionResolver,
             )

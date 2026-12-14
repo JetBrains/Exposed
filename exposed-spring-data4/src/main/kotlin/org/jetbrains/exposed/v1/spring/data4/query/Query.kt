@@ -4,7 +4,7 @@ import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.select
-import org.jetbrains.exposed.v1.spring.data4.ExposedCrudRepository
+import org.jetbrains.exposed.v1.spring.data4.ExposedBaseRepository
 import org.jetbrains.exposed.v1.spring.data4.mapping.RowConverter
 
 /**
@@ -13,7 +13,7 @@ import org.jetbrains.exposed.v1.spring.data4.mapping.RowConverter
  * If [block] returns an unmodified `selectAll()` query, only the columns needed by the projection are selected. Rows are
  * materialized while the repository method's transaction is active.
  */
-inline fun <reified T : Any> ExposedCrudRepository<*, *>.query(noinline block: () -> Iterable<ResultRow>): List<T> =
+inline fun <reified T : Any> ExposedBaseRepository<*, *>.query(noinline block: () -> Iterable<ResultRow>): List<T> =
     queryRows(T::class.java, block)
 
 /**
@@ -22,7 +22,7 @@ inline fun <reified T : Any> ExposedCrudRepository<*, *>.query(noinline block: (
  * The block must return one row; absence of a row is an error. Rows are materialized while the repository method's
  * transaction is active.
  */
-inline fun <reified T : Any> ExposedCrudRepository<*, *>.queryOne(noinline block: () -> ResultRow): T =
+inline fun <reified T : Any> ExposedBaseRepository<*, *>.queryOne(noinline block: () -> ResultRow): T =
     checkNotNull(queryRow(T::class.java, block)) { "queryOne { } expected one row, but no row was returned" }
 
 /**
@@ -30,7 +30,7 @@ inline fun <reified T : Any> ExposedCrudRepository<*, *>.queryOne(noinline block
  * Returns `null` when the block returns no row. Rows are materialized while the repository method's transaction is
  * active.
  */
-inline fun <reified T : Any> ExposedCrudRepository<*, *>.queryOneOrNull(noinline block: () -> ResultRow?): T? =
+inline fun <reified T : Any> ExposedBaseRepository<*, *>.queryOneOrNull(noinline block: () -> ResultRow?): T? =
     queryRow(T::class.java, block)
 
 /**
@@ -40,7 +40,7 @@ inline fun <reified T : Any> ExposedCrudRepository<*, *>.queryOneOrNull(noinline
  * method's transaction is active. This keeps lazy database results from escaping the transaction.
  */
 @Suppress("UNCHECKED_CAST")
-fun <T> ExposedCrudRepository<*, *>.queryMapped(block: () -> T): T {
+fun <T> ExposedBaseRepository<*, *>.queryMapped(block: () -> T): T {
     requireContext()
     return when (val result = block()) {
         is Collection<*> -> result
@@ -50,7 +50,7 @@ fun <T> ExposedCrudRepository<*, *>.queryMapped(block: () -> T): T {
 }
 
 @PublishedApi
-internal fun <T : Any> ExposedCrudRepository<*, *>.queryRows(type: Class<T>, block: () -> Iterable<ResultRow>): List<T> {
+internal fun <T : Any> ExposedBaseRepository<*, *>.queryRows(type: Class<T>, block: () -> Iterable<ResultRow>): List<T> {
     val ctx = requireContext()
     // resolved before the block runs, so an invalid projection fails without running any SQL
     val converter = ctx.projectionResolver.converterFor(type)
@@ -63,7 +63,7 @@ internal fun <T : Any> ExposedCrudRepository<*, *>.queryRows(type: Class<T>, blo
 }
 
 @PublishedApi
-internal fun <T : Any> ExposedCrudRepository<*, *>.queryRow(type: Class<T>, block: () -> ResultRow?): T? {
+internal fun <T : Any> ExposedBaseRepository<*, *>.queryRow(type: Class<T>, block: () -> ResultRow?): T? {
     val ctx = requireContext()
     val converter = ctx.projectionResolver.converterFor(type)
     return block()?.let(converter::convert)
@@ -83,7 +83,7 @@ private fun Query.narrowedTo(converter: RowConverter<*>, table: Table): Query {
     return if (narrow) adjustSelect { select(converter.columns) } else this
 }
 
-private fun ExposedCrudRepository<*, *>.requireContext(): ExposedQueryContext {
+private fun ExposedBaseRepository<*, *>.requireContext(): ExposedQueryContext {
     val ctx = checkNotNull(ExposedQueryContextHolder.get()) {
         "query { } can only be used inside a default method of an Exposed repository interface"
     }

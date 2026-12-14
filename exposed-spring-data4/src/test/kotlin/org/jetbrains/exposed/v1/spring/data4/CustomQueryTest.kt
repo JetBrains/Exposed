@@ -38,6 +38,9 @@ open class CustomQueryTest : ExposedSpringDataTestBase() {
     @Autowired
     lateinit var crudRepository: CrudCustomerRepository
 
+    @Autowired
+    lateinit var queryOnlyRepository: QueryOnlyCustomerRepository
+
     // ---- List results ----
 
     @Test
@@ -58,6 +61,12 @@ open class CustomQueryTest : ExposedSpringDataTestBase() {
     fun testListResultMapsAllProperties() {
         val seeded = seed()
         assertEquals(seeded.filter { it.age >= 30 }.sortedBy { it.id }, repository.customQuery().sortedBy { it.id })
+    }
+
+    @Test
+    fun testRepositoryWithoutCrudOperationsCanRunCustomQueries() {
+        seed()
+        assertEquals(listOf("Ann", "Bob", "Carla", "Dan"), queryOnlyRepository.namesByAge())
     }
 
     @Test
@@ -727,6 +736,13 @@ interface CustomQueryRepository : ExposedCrudRepository<Customer, Long> {
     @Transactional
     fun deactivateOlderThanReturningCount(age: Int): Int = queryMapped {
         Customers.update({ Customers.age greaterEq age }) { it[Customers.active] = false }
+    }
+}
+
+@ExposedRepository(table = Customers::class)
+interface QueryOnlyCustomerRepository : ExposedBaseRepository<Customer, Long> {
+    fun namesByAge(): List<String> = queryMapped {
+        Customers.select(Customers.name).orderBy(Customers.age).map { it[Customers.name] }
     }
 }
 
