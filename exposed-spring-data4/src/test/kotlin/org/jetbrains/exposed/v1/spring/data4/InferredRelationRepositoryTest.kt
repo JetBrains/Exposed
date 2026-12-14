@@ -4,6 +4,7 @@ import org.jetbrains.exposed.v1.core.ReferenceOption
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
+import org.jetbrains.exposed.v1.javatime.timestamp
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.data.annotation.Transient
+import org.springframework.data.annotation.Version
 import org.springframework.data.core.PropertyPath
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -546,6 +548,16 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testVersionOnOwnedElementFailsAtCreation() {
+        val messages = creationFailure(VersionedLineInvoiceRepository::class.java, InvoiceLines)
+        assertMentions(
+            messages,
+            "VersionedLineInvoice.lines: the element type VersionedLine has the @Version property 'version'. " +
+                "@Version works only on the entity of a repository, not on the rows that the entity owns. Remove the annotation",
+        )
+    }
+
+    @Test
     fun testTransientCollectionIsNotARelation() {
         val repository = ExposedRepositoryFactory().getRepository(TransientCollectionRepository::class.java)
         val saved = repository.save(ShopWithCache(name = "Pens", cached = listOf(CachedOrder("A-1"))))
@@ -696,6 +708,24 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     interface CycleProjectionRepository : ExposedCrudRepository<EmployeeWithKey, Long> {
         fun findViewByName(name: String): List<EmployeeView>
     }
+
+    object Invoices : LongIdTable("inferred_invoices") {
+        val number = varchar("number", 255)
+    }
+
+    object InvoiceLines : LongIdTable("inferred_invoice_lines") {
+        val invoice = reference("invoice_id", Invoices, onDelete = ReferenceOption.CASCADE)
+        val text = varchar("text", 255)
+        val version = long("version").nullable()
+        val createdAt = timestamp("created_at").nullable()
+    }
+
+    data class VersionedLine(val id: Long? = null, val text: String, @Version val version: Long? = null)
+
+    data class VersionedLineInvoice(val id: Long? = null, val number: String, val lines: List<VersionedLine> = emptyList())
+
+    @ExposedRepository(table = Invoices::class)
+    interface VersionedLineInvoiceRepository : ExposedCrudRepository<VersionedLineInvoice, Long>
 
     data class CachedOrder(val number: String)
 

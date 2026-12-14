@@ -36,7 +36,10 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
     private val table = metadata.table
     private val entityConverter = projectionResolver.entityConverter
     private val lifecycle = projectionResolver.lifecycle
-    private val writer by lazy { projectionResolver.writer }
+
+    // created with the repository, so an entity that can't be written fails at repository creation
+    private val writer = projectionResolver.writer
+
     private val versionColumn: Column<Any?>? = metadata.versionColumn
     private val databaseGeneratedColumns = table.columns.filter {
         it != table.id && (it.defaultValueInDb() != null || it.isDatabaseGenerated())

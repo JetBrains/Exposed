@@ -20,6 +20,7 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.springframework.dao.InvalidDataAccessApiUsageException
+import org.springframework.data.annotation.Version
 import kotlin.reflect.KType
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.jvmErasure
@@ -35,6 +36,9 @@ import kotlin.reflect.jvm.jvmErasure
  * There is no delete cascade in the application. An owned row that is removed from its collection is deleted alone, and so is a
  * parent deleted by the repository. The rows that reference the deleted row follow the `onDelete` rule of their foreign key
  * (`CASCADE` deletes them, `RESTRICT` makes the delete fail).
+ *
+ * The element type of an owned collection can't have a `@Version` property. Only the row of the entity of a repository has a version.
+ * The repository writes that row on every save, so its version check covers the owned rows.
  *
  * Rows are matched by the primary key of their table, if the type maps all of its columns: missing rows are inserted, existing ones updated
  * and rows that are no longer in the collection deleted, so rows keep their identity. Without such a key, rows are matched by all their
@@ -66,7 +70,12 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         }
     }
 
-    private class OwnedCollection(val property: ExposedPersistentProperty, val relation: OwnedRelation, val element: Class<*>)
+    private class OwnedCollection(
+        val property: ExposedPersistentProperty,
+        val relation: OwnedRelation,
+        val element: Class<*>,
+        val writer: AggregateWriter,
+    )
 
     /** The to-many relations of the type, annotated or inferred (see [ExposedMappings.relationFor]). */
     private val relations: Map<ExposedPersistentProperty, ToManyRelation> = entity
@@ -91,7 +100,21 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         if (relation !is OwnedRelation) return@mapNotNull null
         val where = "${type.simpleName}.${property.name}"
         val elementType = requireNotNull(propertyTypes[property.name]) { "$where has no Kotlin type" }
-        OwnedCollection(property, relation, collectionElement(elementType, where).first)
+        val element = collectionElement(elementType, where).first
+        requireNoEntityOnlyAnnotation(element, where)
+        OwnedCollection(property, relation, element, mappings.writer(relation.table, element))
+    }
+
+    /** Fails if [element], the element type of the owned collection [where], has an annotation that only works on the entity of a repository. */
+    private fun requireNoEntityOnlyAnnotation(element: Class<*>, where: String) {
+        val properties = mappings.persistentEntity(element)
+        ENTITY_ONLY_ANNOTATIONS.forEach { annotation ->
+            val property = properties.firstOrNull { it.isAnnotationPresent(annotation) } ?: return@forEach
+            throw IllegalArgumentException(
+                "$where: the element type ${element.simpleName} has the @${annotation.simpleName} property '${property.name}'. " +
+                    "@${annotation.simpleName} works only on the entity of a repository, not on the rows that the entity owns. Remove the annotation"
+            )
+        }
     }
 
     val ownsRows: Boolean get() = collections.isNotEmpty()
@@ -121,8 +144,7 @@ internal class AggregateWriter(private val table: Table, private val type: Class
             val parentKey = requireNotNull(key) {
                 "${type.simpleName} has no value for ${collection.relation.parentKey.name}, its ${collection.property.name} can't be saved"
             }
-            val savedElements = mappings.writer(collection.relation.table, collection.element)
-                .sync(collection.relation, parentKey, elements?.filterNotNull().orEmpty())
+            val savedElements = collection.writer.sync(collection.relation, parentKey, elements?.filterNotNull().orEmpty())
             val value = if (elements is Set<*>) savedElements.toSet() else savedElements
             result = entity.getPropertyAccessor(result).apply { setProperty(collection.property, value) }.bean
         }
@@ -135,7 +157,7 @@ internal class AggregateWriter(private val table: Table, private val type: Class
             val relation = collection.relation
             val parentKeys = selectParents(relation.parentKey).map { it[relation.parentKey] }.distinct()
             parentKeys.chunked(IN_LIST_CHUNK_SIZE).forEach { chunk ->
-                mappings.writer(relation.table, collection.element).deleteOwned { column ->
+                collection.writer.deleteOwned { column ->
                     relation.table.select(column).where { relation.foreignKey inList chunk }
                 }
                 relation.table.deleteWhere { relation.foreignKey inList chunk }
@@ -233,6 +255,8 @@ internal class AggregateWriter(private val table: Table, private val type: Class
     }
 
     private companion object {
+        val ENTITY_ONLY_ANNOTATIONS: List<Class<out Annotation>> = listOf(Version::class.java)
+
         @Suppress("UNCHECKED_CAST")
         fun matches(columns: List<Column<*>>, values: List<Any?>): Op<Boolean> = columns.zip(values).map { (column, value) ->
             val typed = column as Column<Any?>
