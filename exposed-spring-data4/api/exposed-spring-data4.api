@@ -5,14 +5,16 @@ public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4
 	public abstract fun considerNestedRepositories ()Z
 	public abstract fun excludeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
 	public abstract fun includeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
-	public abstract fun repositoryBaseClass ()Ljava/lang/Class;
 	public abstract fun repositoryFactoryBeanClass ()Ljava/lang/Class;
 	public abstract fun repositoryImplementationPostfix ()Ljava/lang/String;
 	public abstract fun transactionManagerRef ()Ljava/lang/String;
 	public abstract fun value ()[Ljava/lang/String;
 }
 
-public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository : org/springframework/data/repository/ListCrudRepository, org/springframework/data/repository/ListPagingAndSortingRepository {
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository : org/springframework/data/repository/Repository {
+}
+
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository : org/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository, org/springframework/data/repository/ListCrudRepository, org/springframework/data/repository/ListPagingAndSortingRepository {
 }
 
 public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedRepositoriesConfig : java/lang/annotation/Annotation {
@@ -23,8 +25,6 @@ public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4
 	public abstract fun excludeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
 	public abstract fun includeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
 	public abstract fun namedQueriesLocation ()Ljava/lang/String;
-	public abstract fun queryLookupStrategy ()Lorg/springframework/data/repository/query/QueryLookupStrategy$Key;
-	public abstract fun repositoryBaseClass ()Ljava/lang/Class;
 	public abstract fun repositoryFactoryBeanClass ()Ljava/lang/Class;
 	public abstract fun repositoryImplementationPostfix ()Ljava/lang/String;
 	public abstract fun transactionManagerRef ()Ljava/lang/String;
@@ -90,18 +90,17 @@ public final class org/jetbrains/exposed/v1/spring/data4/event/BeforeSaveEvent :
 	public fun <init> (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)V
 }
 
-public abstract class org/jetbrains/exposed/v1/spring/data4/event/ExposedEntityEvent : org/springframework/context/ApplicationEvent {
+public abstract class org/jetbrains/exposed/v1/spring/data4/event/ExposedEntityEvent : org/springframework/context/ApplicationEvent, org/springframework/core/ResolvableTypeProvider {
 	public fun <init> (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)V
 	public final fun getEntity ()Ljava/lang/Object;
+	public fun getResolvableType ()Lorg/springframework/core/ResolvableType;
 	public final fun getTable ()Lorg/jetbrains/exposed/v1/core/Table;
 }
 
 public final class org/jetbrains/exposed/v1/spring/data4/query/QueryKt {
-	public static final fun queryManyIterable (Lorg/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository;Lkotlin/jvm/functions/Function0;)Ljava/lang/Iterable;
-	public static final fun queryManyList (Lorg/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository;Lkotlin/jvm/functions/Function0;)Ljava/util/List;
-	public static final fun queryOneTyped (Lorg/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
-	public static final fun queryRow (Lorg/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository;Ljava/lang/Class;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
-	public static final fun queryRows (Lorg/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository;Ljava/lang/Class;Lkotlin/jvm/functions/Function0;)Ljava/util/List;
+	public static final fun queryMapped (Lorg/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun queryRow (Lorg/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository;Ljava/lang/Class;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun queryRows (Lorg/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository;Ljava/lang/Class;Lkotlin/jvm/functions/Function0;)Ljava/util/List;
 }
 
 public final class org/jetbrains/exposed/v1/spring/data4/repository/ExposedRepositoryConfigExtension : org/springframework/data/repository/config/RepositoryConfigurationExtensionSupport {
