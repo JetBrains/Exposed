@@ -1,10 +1,12 @@
 package org.jetbrains.exposed.v1.spring.data4.query
 
 import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.ops.SingleValueInListOp
 import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.andWhere
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.spring.data4.mapping.IN_LIST_CHUNK_SIZE
 import org.jetbrains.exposed.v1.spring.data4.mapping.ProjectionResolver
 import org.jetbrains.exposed.v1.spring.data4.mapping.RowConverter
@@ -59,6 +61,12 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
                 throw IllegalArgumentException("${e.message} ($method)", e)
             }
         }
+    }
+
+    /** Whether the predicate of this delete method has a subquery on [table]: a property path that returns to the table. */
+    private val deletesWithSubqueryOnTable: Boolean = tree.isDelete && tree.parts.any { part ->
+        val hops = if (part.type in ExposedQueryCreator.EMPTINESS_TYPES) paths.resolveToMany(part.property) else paths.resolve(part.property).hops
+        hops.any { it.childTable == table }
     }
 
     private val staticConverter: RowConverter<*>? = when {
@@ -116,19 +124,25 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
     /**
      * Deletes the matching rows and returns them if the method returns a collection, otherwise their number.
      * Only rows of the table are deleted, the rows referencing them follow the `ON DELETE` rule of their foreign key.
+     *
+     * MySQL rejects a `DELETE` with a subquery on the table that it deletes from (error 1093). If the predicate has
+     * such a subquery, the method selects the ids of the matching rows first and deletes the rows by id.
+     * It does that on every database, so the statements don't depend on the dialect.
      */
-    private fun delete(query: Query, converter: RowConverter<*>): Any {
-        val where = query.where ?: Op.TRUE
-        if (!method.isCollectionQuery) return table.deleteWhere { where }.toLong()
-        // converted before deleting, so their to-many rows are still loaded
-        val rows = query.toList()
-        val deleted = converter.convertAll(rows)
-        val ids = rows.map { it[table.id] }
-        ids.chunked(IN_LIST_CHUNK_SIZE).forEach { chunk ->
-            val matching = SingleValueInListOp(table.id, chunk, isInList = true)
-            table.deleteWhere { matching }
+    private fun delete(query: Query, converter: RowConverter<*>): Any = when {
+        method.isCollectionQuery -> {
+            // converted before deleting, so their to-many rows are still loaded
+            val rows = query.toList()
+            converter.convertAll(rows).also { deleteByIds(rows.map { it[table.id] }) }
         }
-        return deleted
+        deletesWithSubqueryOnTable -> deleteByIds(query.adjustSelect { select(table.id) }.map { it[table.id] }).toLong()
+        else -> (query.where ?: Op.TRUE).let { where -> table.deleteWhere { where } }.toLong()
+    }
+
+    /** Deletes the rows with the [ids] in chunks of [IN_LIST_CHUNK_SIZE] and returns the number of deleted rows. */
+    private fun deleteByIds(ids: List<EntityID<ID>>): Int = ids.chunked(IN_LIST_CHUNK_SIZE).sumOf { chunk ->
+        val matching = SingleValueInListOp(table.id, chunk, isInList = true)
+        table.deleteWhere { matching }
     }
 
     private fun maxResults(accessor: ParametersParameterAccessor): Int? = listOfNotNull(
