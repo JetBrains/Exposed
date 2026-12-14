@@ -5,6 +5,7 @@ import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
 import org.jetbrains.exposed.v1.spring.data4.ExposedProperty
+import org.springframework.data.annotation.Transient
 import org.springframework.data.mapping.Parameter
 import org.springframework.data.mapping.PreferredConstructor
 import org.springframework.data.mapping.model.EntityInstantiators
@@ -222,7 +223,7 @@ internal class TableSource(table: Table, mappings: ExposedMappings) : ColumnSour
 }
 
 /**
- * The reader of [property] of the projection [owner] with the type [type], or `null` if it has no column:
+ * The reader of [property] of the projection [owner] with the type [type], or `null` if it has no column or is `@Transient`:
  *
  * - a to-many relation: annotated with `@ExposedCollection` on [owner], the relation of the entity property ([ColumnSource.relationOf]),
  *   or inferred from the foreign keys (see [ExposedMappings.relationFor]): the rows of the relation, as a collection of the element type.
@@ -231,6 +232,7 @@ internal class TableSource(table: Table, mappings: ExposedMappings) : ColumnSour
  * - otherwise the column value (e.g. `customer: Long` for the same foreign key column)
  */
 internal fun ColumnSource.readerFor(owner: Class<*>, property: String, type: KType?): ValueReader? {
+    if (owner.propertyAnnotation<Transient>(property) != null) return null
     val where = "${owner.simpleName}.$property"
     val explicit = owner.propertyAnnotation<ExposedProperty>(property) != null
     val relation = when {

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.data.annotation.Transient
 import org.springframework.data.core.PropertyPath
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -524,6 +525,17 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testTransientCollectionIsNotARelation() {
+        val repository = ExposedRepositoryFactory().getRepository(TransientCollectionRepository::class.java)
+        val saved = repository.save(ShopWithCache(name = "Pens", cached = listOf(CachedOrder("A-1"))))
+
+        assertEquals(listOf(CachedOrder("A-1")), saved.cached)
+        // the constructor default is used, because the property is not stored
+        assertEquals(ShopWithCache(saved.id, "Pens"), repository.findById(saved.id!!).get())
+        assertEquals(listOf(ShopWithCacheView("Pens")), repository.findViewByName("Pens"))
+    }
+
+    @Test
     fun testRelationForEdgeCases() {
         val mappings = ExposedMappings(tables = ExposedTableRegistry(listOf(ShopOrders, ShopOrderItems, ShopOrderTags, ShopEmployees)))
         assertTrue(mappings.relationFor(Shops, Shop::class.java, "orders") is OwnedRelation)
@@ -625,6 +637,17 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
 
     @ExposedRepository(table = Shops::class)
     interface SimpleCollectionRepository : ExposedCrudRepository<ShopWithAliases, Long>
+
+    data class CachedOrder(val number: String)
+
+    data class ShopWithCache(val id: Long? = null, val name: String, @Transient val cached: List<CachedOrder> = emptyList())
+
+    data class ShopWithCacheView(val name: String, @Transient val cached: List<CachedOrder> = emptyList())
+
+    @ExposedRepository(table = Shops::class)
+    interface TransientCollectionRepository : ExposedCrudRepository<ShopWithCache, Long> {
+        fun findViewByName(name: String): List<ShopWithCacheView>
+    }
 
     @ExposedRepository(table = Shops::class)
     interface ScalarIsEmptyShopRepository : ExposedCrudRepository<Shop, Long> {
