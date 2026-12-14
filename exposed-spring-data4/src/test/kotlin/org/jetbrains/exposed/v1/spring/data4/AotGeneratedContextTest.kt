@@ -24,8 +24,12 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.springframework.aop.SpringProxy
 import org.springframework.aot.AotDetector
 import org.springframework.aot.generate.GeneratedFiles
+import org.springframework.aot.hint.MemberCategory
+import org.springframework.aot.hint.RuntimeHints
+import org.springframework.aot.hint.predicate.RuntimeHintsPredicates
 import org.springframework.aot.test.generate.TestGenerationContext
 import org.springframework.beans.factory.DisposableBean
 import org.springframework.beans.factory.support.RootBeanDefinition
@@ -38,6 +42,7 @@ import org.springframework.context.annotation.ConfigurationClassPostProcessor
 import org.springframework.context.annotation.FilterType
 import org.springframework.context.aot.ApplicationContextAotGenerator
 import org.springframework.context.support.GenericApplicationContext
+import org.springframework.core.DecoratingProxy
 import org.springframework.core.SpringProperties
 import org.springframework.core.test.tools.TestCompiler
 import org.springframework.data.annotation.CreatedBy
@@ -51,6 +56,7 @@ import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Pageable
 import org.springframework.data.domain.Persistable
 import org.springframework.data.domain.Sort
+import org.springframework.data.projection.TargetAware
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.jdbc.datasource.DelegatingDataSource
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder
@@ -89,6 +95,7 @@ class AotGeneratedContextTest {
     private var connectionsOpenedDuringAot = -1
     private var singletonsCreatedDuringAot: List<String> = emptyList()
     private var generatedSources: Map<String, String> = emptyMap()
+    private lateinit var runtimeHints: RuntimeHints
     private var aotModeDuringRefresh = false
 
     private lateinit var customers: AotCustomerRepository
@@ -109,6 +116,7 @@ class AotGeneratedContextTest {
         dataSourcesCreatedDuringAot = AotTestConfiguration.dataSourcesCreated.get()
         connectionsOpenedDuringAot = AotTestConfiguration.connectionsOpened.get()
         generationContext.writeGeneratedContent()
+        runtimeHints = generationContext.runtimeHints
         generatedSources = generationContext.generatedFiles.getGeneratedFiles(GeneratedFiles.Kind.SOURCE)
             .mapValues { (_, source) -> source.inputStream.use { String(it.readAllBytes()) } }
 
@@ -249,6 +257,43 @@ class AotGeneratedContextTest {
         assertEquals(25, view.age)
     }
 
+    @Test
+    fun testProjectionsListedOnTheRepositoryGetRuntimeHints() {
+        assertTrue(
+            RuntimeHintsPredicates.reflection()
+                .onType(AotCustomerAge::class.java)
+                .withMemberCategory(MemberCategory.INVOKE_DECLARED_CONSTRUCTORS)
+                .test(runtimeHints),
+            "constructor hint of the listed DTO projection"
+        )
+        assertTrue(
+            RuntimeHintsPredicates.reflection()
+                .onType(AotCustomerContact::class.java)
+                .withMemberCategory(MemberCategory.INVOKE_DECLARED_METHODS)
+                .test(runtimeHints),
+            "method hint of the listed interface projection"
+        )
+        assertTrue(
+            RuntimeHintsPredicates.proxies()
+                .forInterfaces(AotCustomerContact::class.java, TargetAware::class.java, SpringProxy::class.java, DecoratingProxy::class.java)
+                .test(runtimeHints),
+            "proxy hint of the listed interface projection"
+        )
+        assertFalse(
+            RuntimeHintsPredicates.reflection().onType(AotCustomerEmail::class.java).test(runtimeHints),
+            "hint of a dynamic projection that isn't listed"
+        )
+    }
+
+    @Test
+    fun testDynamicProjections() {
+        seed()
+
+        assertEquals(AotCustomerAge(35), inTransaction { customers.findByEmail("carla@x.io", AotCustomerAge::class.java) })
+        assertEquals("carla@x.io", inTransaction { customers.findByEmail("carla@x.io", AotCustomerContact::class.java) }?.email)
+        assertEquals(AotCustomerEmail("carla@x.io"), inTransaction { customers.findByEmail("carla@x.io", AotCustomerEmail::class.java) })
+    }
+
     // ---- query { } ----
 
     @Test
@@ -326,8 +371,11 @@ class AotGeneratedContextTest {
     }
 
     @ExposedRepository(table = AotCustomers::class)
+    @ExposedProjections(AotCustomerAge::class, AotCustomerContact::class)
     interface AotCustomerRepository : ExposedCrudRepository<AotCustomer, Long> {
         fun findByEmail(email: String): AotCustomer?
+
+        fun <T : Any> findByEmail(email: String, type: Class<T>): T?
 
         fun findByAgeGreaterThan(age: Int, pageable: Pageable): Page<AotCustomer>
 
@@ -473,6 +521,15 @@ interface AotCustomerView {
     val name: String
     val age: Int
 }
+
+/** Dynamic projections: [AotCustomerAge] and [AotCustomerContact] are listed in [ExposedProjections], [AotCustomerEmail] isn't. */
+data class AotCustomerAge(val age: Int)
+
+interface AotCustomerContact {
+    val email: String
+}
+
+data class AotCustomerEmail(val email: String)
 
 object AotNotes : LongIdTable("aot_notes") {
     val text = varchar("text", 255)

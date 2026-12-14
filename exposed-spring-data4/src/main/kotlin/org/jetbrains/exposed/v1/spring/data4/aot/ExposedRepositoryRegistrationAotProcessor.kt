@@ -1,6 +1,7 @@
 package org.jetbrains.exposed.v1.spring.data4.aot
 
 import org.jetbrains.exposed.v1.core.ResultRow
+import org.jetbrains.exposed.v1.spring.data4.ExposedProjections
 import org.jetbrains.exposed.v1.spring.data4.ExposedRepository
 import org.springframework.aop.SpringProxy
 import org.springframework.aot.generate.GenerationContext
@@ -25,10 +26,8 @@ import java.util.function.Consumer
  * - the domain type: constructors, fields and methods, used to create, read and write entities;
  * - every static projection returned by a method of the repository, also by `query { }` default methods, after unwrapping
  *   `List`, `Optional`, `Page`, `Slice`, `Window`, `Stream` etc.: a DTO gets constructors, fields and methods, an interface
- *   gets its methods and the JDK proxy that the projection factory creates for it.
- *
- * Projection types that are only known when the method is called (a `Class<T>` argument, `query<T> { }` in a generic method)
- * can't be found here and need `@RegisterReflectionForBinding`.
+ *   gets its methods and the JDK proxy that the projection factory creates for it;
+ * - every projection listed in [ExposedProjections] on the repository interface, with the same hints as a returned projection.
  */
 internal class ExposedRepositoryRegistrationAotProcessor : RepositoryRegistrationAotProcessor() {
     override fun configureTypeContributions(repositoryContext: AotRepositoryContext, generationContext: GenerationContext) {
@@ -54,12 +53,18 @@ internal class ExposedRepositoryRegistrationAotProcessor : RepositoryRegistratio
     }
 
     private fun projectionTypes(information: RepositoryInformation): Set<Class<*>> =
+        (returnedTypes(information) + listedProjections(information.repositoryInterface))
+            .filter { isProjectionCandidate(it, information.domainType) }
+            .toCollection(LinkedHashSet())
+
+    private fun returnedTypes(information: RepositoryInformation): Sequence<Class<*>> =
         information.repositoryInterface.methods
             .asSequence()
             .filterNot { it.isBridge || it.isSynthetic }
             .mapNotNull { returnedType(information, it) }
-            .filter { isProjectionCandidate(it, information.domainType) }
-            .toCollection(LinkedHashSet())
+
+    private fun listedProjections(repositoryInterface: Class<*>): List<Class<*>> =
+        repositoryInterface.getAnnotation(ExposedProjections::class.java)?.value?.map { it.java }.orEmpty()
 
     // methods whose return type can't be resolved (e.g. raw wrappers) have no static projection
     private fun returnedType(information: RepositoryInformation, method: Method): Class<*>? =

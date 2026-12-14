@@ -28,9 +28,8 @@ import kotlin.reflect.KClass
  * includes projections returned from `query { }` default methods and wrapper types such as `List`, `Optional`, `Page`,
  * `Slice`, `Window`, and `Stream`.
  *
- * Projection types that are only known at runtime, such as dynamic projections or a generic `query<T> { }` result, must be
- * registered separately with `@RegisterReflectionForBinding`. Interface projections also require JDK proxy hints for the
- * projection interface and `TargetAware`, `SpringProxy`, and `DecoratingProxy`.
+ * Spring AOT can't find projection types that are known only at runtime, such as dynamic projections or a generic
+ * `query<T> { }` result. List these types in [ExposedProjections] on the repository interface.
  *
  * @property value Alias for [basePackages].
  * @property basePackages Packages to scan for repository interfaces.

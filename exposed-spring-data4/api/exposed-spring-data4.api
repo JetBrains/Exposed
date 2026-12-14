@@ -16,6 +16,10 @@ public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedBas
 public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository : org/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository, org/springframework/data/repository/ListCrudRepository, org/springframework/data/repository/ListPagingAndSortingRepository {
 }
 
+public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedProjections : java/lang/annotation/Annotation {
+	public abstract fun value ()[Ljava/lang/Class;
+}
+
 public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedRepositoriesConfig : java/lang/annotation/Annotation {
 	public abstract fun basePackageClasses ()[Ljava/lang/Class;
 	public abstract fun basePackages ()[Ljava/lang/String;
