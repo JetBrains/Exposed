@@ -15,7 +15,7 @@ dependencyResolutionManagement {
     }
     versionCatalogs {
         create("exposedLibs") {
-            from("org.jetbrains.exposed:exposed-version-catalog:1.6.1")
+            from("org.jetbrains.exposed:exposed-version-catalog:1.6.2")
         }
     }
 }
@@ -48,8 +48,8 @@ All libraries share the `exposed` version, so you can override the whole Exposed
 ```kotlin
 versionCatalogs {
     create("exposedLibs") {
-        from("org.jetbrains.exposed:exposed-version-catalog:1.6.1")
-        version("exposed", "1.6.1")
+        from("org.jetbrains.exposed:exposed-version-catalog:1.6.2")
+        version("exposed", "1.6.2")
     }
 }
 ```
