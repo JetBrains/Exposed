@@ -82,7 +82,7 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
                 if (method.isStreamQuery) result.stream() else result
             }
             else -> {
-                val rows = query.limit(if (tree.isLimiting) tree.maxResults!! else 2).toList()
+                val rows = query.limit(maxResults(accessor) ?: 2).toList()
                 if (rows.size > 1) throw IncorrectResultSizeDataAccessException(1, rows.size)
                 rows.singleOrNull()?.let(converter::convert)
             }

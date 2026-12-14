@@ -348,6 +348,12 @@ open class DerivedQueryTest : ExposedSpringDataTestBase() {
         assertThrows<IncorrectResultSizeDataAccessException> { repository.findByActive(true) }
     }
 
+    @Test
+    fun testSingleResultLimitParameterBoundsMultipleMatches() {
+        seed()
+        assertEquals("Ann", repository.findCustomerByActive(true, Limit.of(1))?.name)
+    }
+
     // ---- count ----
 
     @Test
@@ -621,6 +627,7 @@ interface QueryCustomerRepository : ExposedCrudRepository<Customer, Long> {
     // Single-result return types
     fun findOneByEmail(email: String): Optional<Customer>
     fun findByActive(active: Boolean): Customer?
+    fun findCustomerByActive(active: Boolean, limit: Limit): Customer?
 
     // count
     fun countByActiveTrue(): Long
