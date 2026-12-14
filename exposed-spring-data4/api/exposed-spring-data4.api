@@ -13,8 +13,10 @@ public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4
 public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository : org/springframework/data/repository/Repository {
 }
 
-public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedColumn : java/lang/annotation/Annotation {
-	public abstract fun name ()Ljava/lang/String;
+public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedCollection : java/lang/annotation/Annotation {
+	public abstract fun property ()Ljava/lang/String;
+	public abstract fun table ()Ljava/lang/Class;
+	public abstract fun targetProperty ()Ljava/lang/String;
 }
 
 public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository : org/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository, org/springframework/data/repository/ListCrudRepository, org/springframework/data/repository/ListPagingAndSortingRepository {
@@ -24,10 +26,8 @@ public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4
 	public abstract fun value ()[Ljava/lang/Class;
 }
 
-public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedReferencedBy : java/lang/annotation/Annotation {
-	public abstract fun column ()Ljava/lang/String;
-	public abstract fun table ()Ljava/lang/Class;
-	public abstract fun target ()Ljava/lang/String;
+public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedProperty : java/lang/annotation/Annotation {
+	public abstract fun name ()Ljava/lang/String;
 }
 
 public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedRepositoriesConfig : java/lang/annotation/Annotation {

@@ -4,7 +4,7 @@ import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
-import org.jetbrains.exposed.v1.spring.data4.ExposedReferencedBy
+import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
 import org.jetbrains.exposed.v1.spring.data4.event.EntityLifecycle
 import org.jetbrains.exposed.v1.spring.data4.repository.SimpleExposedRepository
 import org.springframework.data.projection.ProjectionFactory
@@ -21,7 +21,7 @@ import kotlin.reflect.full.memberProperties
  *   (with the same callbacks, events and auditing). Referenced entities are saved through [repository].
  * - [converter]: reads rows of any table as a nested type (an entity, a DTO or an interface projection)
  * - [writer]: writes the to-one references and the owned to-many rows of a type, see [AggregateWriter]
- * - [relationFor]: the to-many relation of a property, declared with [ExposedReferencedBy] or inferred from the foreign keys of [tables]
+ * - [relationFor]: the to-many relation of a property, declared with [ExposedCollection] or inferred from the foreign keys of [tables]
  *
  * [tables] are all known tables, the candidates for the to-many relations of a type.
  */
@@ -106,7 +106,7 @@ internal class ExposedMappings(
     fun writer(table: Table, type: Class<*>): AggregateWriter = writers.getOrPut(Key(table, type)) { AggregateWriter(table, type, this) }
 
     /**
-     * The to-many relation of [property] of [type], stored in [owner]: the one declared with [ExposedReferencedBy], otherwise
+     * The to-many relation of [property] of [type], stored in [owner]: the one declared with [ExposedCollection], otherwise
      * the one inferred from [tables] (see [inferRelation]) if the property is a collection of a non-simple type without a column of its own.
      * `null` if the property is no relation. Invalid, ambiguous and unresolvable relations fail with an [IllegalArgumentException].
      */
@@ -115,7 +115,7 @@ internal class ExposedMappings(
 
     private fun resolveRelation(owner: Table, type: Class<*>, property: String): ToManyRelation? {
         val where = "${type.simpleName}.$property"
-        type.propertyAnnotation<ExposedReferencedBy>(property)?.let { return toManyRelation(owner, it, property, where) }
+        type.propertyAnnotation<ExposedCollection>(property)?.let { return toManyRelation(owner, it, property, where) }
         val propertyType = runCatching { type.kotlin.memberProperties.firstOrNull { it.name == property }?.returnType }.getOrNull() ?: return null
         val element = toManyElement(propertyType) ?: return null
         if (columnFor(owner, type, property) != null) return null

@@ -100,7 +100,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
         assertNull(withoutRecipient.recipient)
         assertEquals("Carla", gift.recipient?.name)
-        // stored in Purchases.giftFor, named by @ExposedColumn
+        // stored in Purchases.giftFor, named by @ExposedProperty
         assertEquals(gift.recipient?.id, Purchases.selectAll().single { it[Purchases.note] == "gift" }[Purchases.giftFor]?.value)
     }
 
@@ -433,7 +433,7 @@ data class PurchaseNote(val text: String)
 data class Purchase(
     val id: Long? = null,
     val buyer: Buyer,
-    @ExposedColumn("giftFor") val recipient: Buyer? = null,
+    @ExposedProperty("giftFor") val recipient: Buyer? = null,
     val note: String,
     val lines: List<PurchaseLine> = emptyList(),
     val notes: List<PurchaseNote> = emptyList(),
@@ -447,9 +447,9 @@ data class BuyerName(val name: String)
 
 data class PurchaseWithBuyerName(val note: String, val buyer: BuyerName)
 
-data class BuyerAlias(@ExposedColumn("name") val displayName: String)
+data class BuyerAlias(@ExposedProperty("name") val displayName: String)
 
-data class PurchaseWithBuyerAlias(val note: String, @ExposedColumn("buyer") val purchaser: BuyerAlias)
+data class PurchaseWithBuyerAlias(val note: String, @ExposedProperty("buyer") val purchaser: BuyerAlias)
 
 interface BuyerView {
     val name: String

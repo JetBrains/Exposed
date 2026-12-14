@@ -2,7 +2,7 @@ package org.jetbrains.exposed.v1.spring.data4.mapping
 
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
-import org.jetbrains.exposed.v1.spring.data4.ExposedColumn
+import org.jetbrains.exposed.v1.spring.data4.ExposedProperty
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
 import kotlin.reflect.full.memberProperties
@@ -11,9 +11,9 @@ import kotlin.reflect.full.memberProperties
  * Connects an entity class, as described by the [ExposedMappingContext], to its table: which property is stored in which column.
  *
  * A property is mapped if it is a persistent property of [persistentEntity] and the table object has a [Column] property
- * with the same Kotlin name (see [TableColumns]) or the one named by [ExposedColumn]. The entity's ID property maps to
+ * with the same Kotlin name (see [TableColumns]) or the one named by [ExposedProperty]. The entity's ID property maps to
  * [IdTable.id] even when the names differ. Properties annotated with
- * [org.jetbrains.exposed.v1.spring.data4.ExposedReferencedBy] have no column; they are read by [ProjectionResolver].
+ * [org.jetbrains.exposed.v1.spring.data4.ExposedCollection] have no column; they are read by [ProjectionResolver].
  * Everything about the class itself (id and version property, reading and writing values) comes from [persistentEntity].
  */
 internal class EntityMetadata<T : Any, ID : Any>(

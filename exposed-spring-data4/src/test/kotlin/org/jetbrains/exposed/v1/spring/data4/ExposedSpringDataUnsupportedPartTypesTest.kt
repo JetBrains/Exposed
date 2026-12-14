@@ -56,29 +56,45 @@ class ExposedSpringDataUnsupportedPartTypesTest {
     }
 
     @Test
-    fun testToManyWithoutReferencedByFailsAtCreation() {
-        assertFailsMentioning(MissingReferencedByRepository::class.java, "@ExposedReferencedBy")
+    fun testToManyWithoutRelationFailsAtCreation() {
+        assertFailsMentioning(MissingRelationRepository::class.java, "@ExposedCollection")
     }
 
     @Test
     fun testToManyIsInferredWhenTheChildTableIsRegistered() {
         val factory = ExposedRepositoryFactory(tables = ExposedTableRegistry(listOf(OrderItems)))
-        assertNotNull(factory.getRepository(MissingReferencedByRepository::class.java))
+        assertNotNull(factory.getRepository(MissingRelationRepository::class.java))
     }
 
     @Test
     fun testAmbiguousForeignKeyFailsAtCreation() {
-        assertFailsMentioning(AmbiguousForeignKeyRepository::class.java, "column")
+        assertFailsMentioning(AmbiguousForeignKeyRepository::class.java, "set the property")
     }
 
     @Test
-    fun testReferencedByTableWithoutForeignKeyFailsAtCreation() {
+    fun testCollectionTableWithoutForeignKeyFailsAtCreation() {
         assertFailsMentioning(NoForeignKeyRepository::class.java, "products")
     }
 
     @Test
-    fun testReferencedByUnknownColumnFailsAtCreation() {
-        assertFailsMentioning(UnknownReferencedByColumnRepository::class.java, "doesNotExist")
+    fun testCollectionWithUnknownPropertyFailsAtCreation() {
+        assertFailsMentioning(UnknownCollectionPropertyRepository::class.java, "doesNotExist")
+    }
+
+    @Test
+    fun testDatabaseColumnNameInExposedCollectionNamesTheProperty() {
+        assertFailsMentioning(
+            DatabaseNameInCollectionRepository::class.java,
+            "OrderComments has no column property 'order_id'. 'order_id' is the database name of the column property 'order', use \"order\"",
+        )
+    }
+
+    @Test
+    fun testDatabaseColumnNameInExposedPropertyNamesTheProperty() {
+        assertFailsMentioning(
+            DatabaseNameInPropertyRepository::class.java,
+            "Orders has no column property 'customer_id'. 'customer_id' is the database name of the column property 'customer', use \"customer\"",
+        )
     }
 
     private fun assertFailsMentioning(repositoryInterface: Class<*>, expected: String) {
@@ -182,7 +198,7 @@ class ExposedSpringDataUnsupportedPartTypesTest {
     data class UnannotatedOrder(val id: Long? = null, val customer: Long, val note: String, val items: List<OrderItem> = emptyList())
 
     @ExposedRepository(table = Orders::class)
-    interface MissingReferencedByRepository : ExposedCrudRepository<UnannotatedOrder, Long> {
+    interface MissingRelationRepository : ExposedCrudRepository<UnannotatedOrder, Long> {
         fun findByItemsName(name: String): List<UnannotatedOrder>
     }
 
@@ -190,7 +206,7 @@ class ExposedSpringDataUnsupportedPartTypesTest {
         val id: Long? = null,
         val customer: Long,
         val note: String,
-        @ExposedReferencedBy(OrderComments::class) val comments: List<OrderComment> = emptyList(),
+        @ExposedCollection(OrderComments::class) val comments: List<OrderComment> = emptyList(),
     )
 
     @ExposedRepository(table = Orders::class)
@@ -202,7 +218,7 @@ class ExposedSpringDataUnsupportedPartTypesTest {
         val id: Long? = null,
         val customer: Long,
         val note: String,
-        @ExposedReferencedBy(Products::class) val products: List<Product> = emptyList(),
+        @ExposedCollection(Products::class) val products: List<Product> = emptyList(),
     )
 
     @ExposedRepository(table = Orders::class)
@@ -214,12 +230,32 @@ class ExposedSpringDataUnsupportedPartTypesTest {
         val id: Long? = null,
         val customer: Long,
         val note: String,
-        @ExposedReferencedBy(OrderComments::class, column = "doesNotExist")
+        @ExposedCollection(OrderComments::class, property = "doesNotExist")
         val comments: List<OrderComment> = emptyList(),
     )
 
     @ExposedRepository(table = Orders::class)
-    interface UnknownReferencedByColumnRepository : ExposedCrudRepository<UnknownColumnOrder, Long> {
+    interface UnknownCollectionPropertyRepository : ExposedCrudRepository<UnknownColumnOrder, Long> {
         fun findByCommentsText(text: String): List<UnknownColumnOrder>
     }
+
+    data class DatabaseNameInCollectionOrder(
+        val id: Long? = null,
+        val customer: Long,
+        val note: String,
+        @ExposedCollection(OrderComments::class, property = "order_id")
+        val comments: List<OrderComment> = emptyList(),
+    )
+
+    @ExposedRepository(table = Orders::class)
+    interface DatabaseNameInCollectionRepository : ExposedCrudRepository<DatabaseNameInCollectionOrder, Long>
+
+    data class DatabaseNameInPropertyOrder(
+        val id: Long? = null,
+        @ExposedProperty("customer_id") val buyer: Long,
+        val note: String,
+    )
+
+    @ExposedRepository(table = Orders::class)
+    interface DatabaseNameInPropertyRepository : ExposedCrudRepository<DatabaseNameInPropertyOrder, Long>
 }

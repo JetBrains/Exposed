@@ -2,7 +2,7 @@ package org.jetbrains.exposed.v1.spring.data4.query
 
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.Table
-import org.jetbrains.exposed.v1.spring.data4.ExposedReferencedBy
+import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
 import org.jetbrains.exposed.v1.spring.data4.mapping.EntityMetadata
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappings
 import org.jetbrains.exposed.v1.spring.data4.mapping.JoinRelation
@@ -32,8 +32,8 @@ internal class ResolvedPath(val hops: List<Hop>, val leaf: Column<Any?>) {
  * Resolves the property paths of derived queries and sorts, starting at the repository's table:
  *
  * - the last segment is the column of the property on the table reached so far (on the repository's table, only mapped properties
- *   of the entity), by its Kotlin name or the one named by `@ExposedColumn`
- * - a to-many property (annotated with [ExposedReferencedBy] or inferred, see [ExposedMappings.relationFor]) is a to-many hop to the
+ *   of the entity), by its Kotlin name or the one named by `@ExposedProperty`
+ * - a to-many property (annotated with [ExposedCollection] or inferred, see [ExposedMappings.relationFor]) is a to-many hop to the
  *   table of the relation, through its foreign key to the current table; for a join table, a second (to-one) hop goes on to the referenced table
  * - any other property is a to-one hop, if its column on the current table is a foreign key
  *
@@ -67,7 +67,7 @@ internal class PropertyPathResolver(private val metadata: EntityMetadata<*, *>, 
         val relation = relation(table, segment, path)
         requireNotNull(relation) {
             "'${segment.segment}' of the path '${path.toDotPath()}' is no to-many relation (a collection, inferred or annotated with " +
-                "@${ExposedReferencedBy::class.simpleName}), so it can't be checked for emptiness"
+                "@${ExposedCollection::class.simpleName}), so it can't be checked for emptiness"
         }
         hops + relationHops(relation).first()
     }
@@ -139,7 +139,7 @@ internal class PropertyPathResolver(private val metadata: EntityMetadata<*, *>, 
         val target = column?.referee
         require(column != null && target != null) {
             "'${path.segment}' of the path '${root.toDotPath()}' is neither a foreign key column of table ${table.tableName} " +
-                "nor a to-many relation (a collection, inferred or annotated with @${ExposedReferencedBy::class.simpleName})"
+                "nor a to-many relation (a collection, inferred or annotated with @${ExposedCollection::class.simpleName})"
         }
         return listOf(Hop(parentKey = column, childTable = target.table, childKey = target, toOne = true))
     }

@@ -24,7 +24,7 @@ import org.springframework.data.domain.Sort
 import org.springframework.transaction.support.TransactionTemplate
 
 /**
- * Derived queries that filter by properties of other tables: to-many hops declared with [ExposedReferencedBy],
+ * Derived queries that filter by properties of other tables: to-many hops declared with [ExposedCollection],
  * to-one hops through foreign key columns, and paths over several tables (also tables without an id column).
  */
 open class DerivedQueryJoinTest : ExposedSpringDataTestBase() {
@@ -247,9 +247,9 @@ data class Order(
     val id: Long? = null,
     val customer: Long,
     val note: String,
-    @ExposedReferencedBy(OrderItems::class)
+    @ExposedCollection(OrderItems::class)
     val items: List<OrderItem> = emptyList(),
-    @ExposedReferencedBy(OrderComments::class, column = "order")
+    @ExposedCollection(OrderComments::class, property = "order")
     val comments: List<OrderComment> = emptyList(),
 )
 

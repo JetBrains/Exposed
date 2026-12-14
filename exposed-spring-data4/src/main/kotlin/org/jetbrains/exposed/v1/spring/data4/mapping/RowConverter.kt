@@ -3,8 +3,8 @@ package org.jetbrains.exposed.v1.spring.data4.mapping
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
-import org.jetbrains.exposed.v1.spring.data4.ExposedColumn
-import org.jetbrains.exposed.v1.spring.data4.ExposedReferencedBy
+import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
+import org.jetbrains.exposed.v1.spring.data4.ExposedProperty
 import org.springframework.data.mapping.Parameter
 import org.springframework.data.mapping.PreferredConstructor
 import org.springframework.data.mapping.model.EntityInstantiators
@@ -188,7 +188,7 @@ internal class InterfaceConverter<R : Any>(
 
 /**
  * How the properties of a projection are found in [table]. Properties of every projection can name their column with
- * `@ExposedColumn` and declare to-many relations with `@ExposedReferencedBy` themselves, or have them inferred, see [readerFor].
+ * `@ExposedProperty` and declare to-many relations with `@ExposedCollection` themselves, or have them inferred, see [readerFor].
  */
 internal abstract class ColumnSource(val table: Table, val mappings: ExposedMappings) {
     /** The column of [property], if the projection doesn't name one. */
@@ -224,17 +224,17 @@ internal class TableSource(table: Table, mappings: ExposedMappings) : ColumnSour
 /**
  * The reader of [property] of the projection [owner] with the type [type], or `null` if it has no column:
  *
- * - a to-many relation: annotated with `@ExposedReferencedBy` on [owner], the relation of the entity property ([ColumnSource.relationOf]),
+ * - a to-many relation: annotated with `@ExposedCollection` on [owner], the relation of the entity property ([ColumnSource.relationOf]),
  *   or inferred from the foreign keys (see [ExposedMappings.relationFor]): the rows of the relation, as a collection of the element type.
- *   Nothing is inferred if [owner] names a column with `@ExposedColumn` or the source maps the property to a column
+ *   Nothing is inferred if [owner] names a column with `@ExposedProperty` or the source maps the property to a column
  * - a foreign key column and a [reference type][isReferenceType] (e.g. `customer: Customer`): the referenced row, converted to [type]
  * - otherwise the column value (e.g. `customer: Long` for the same foreign key column)
  */
 internal fun ColumnSource.readerFor(owner: Class<*>, property: String, type: KType?): ValueReader? {
     val where = "${owner.simpleName}.$property"
-    val explicit = owner.propertyAnnotation<ExposedColumn>(property) != null
+    val explicit = owner.propertyAnnotation<ExposedProperty>(property) != null
     val relation = when {
-        owner.propertyAnnotation<ExposedReferencedBy>(property) != null -> mappings.relationFor(table, owner, property)
+        owner.propertyAnnotation<ExposedCollection>(property) != null -> mappings.relationFor(table, owner, property)
         // the property of the source (e.g. the entity) is mapped to a column: no inference for the projection
         explicit || columnFor(property) != null -> null
         else -> relationOf(property) ?: mappings.relationFor(table, owner, property)

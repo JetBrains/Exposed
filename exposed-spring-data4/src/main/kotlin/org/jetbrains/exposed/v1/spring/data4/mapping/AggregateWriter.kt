@@ -28,7 +28,7 @@ import kotlin.reflect.jvm.jvmErasure
  *
  * - **to-one references** (a [reference type][isReferenceType] in a foreign key column, e.g. `customer: Customer`): [cascade] saves
  *   referenced entities through their repository (inserted if they are new, otherwise updated), [dbValue] stores their key.
- * - **owned to-many rows** ([OwnedRelation], inferred or annotated with `@ExposedReferencedBy`, see [ExposedMappings.relationFor]): [syncCollections] makes the rows
+ * - **owned to-many rows** ([OwnedRelation], inferred or annotated with `@ExposedCollection`, see [ExposedMappings.relationFor]): [syncCollections] makes the rows
  *   of the relation match the collection. Many-to-many relations are only read, so they are ignored here.
  *
  * There is no delete cascade in the application. An owned row that is removed from its collection is deleted alone, and so is a

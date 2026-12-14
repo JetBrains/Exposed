@@ -4,8 +4,8 @@ import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.ForeignKeyConstraint
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
-import org.jetbrains.exposed.v1.spring.data4.ExposedColumn
-import org.jetbrains.exposed.v1.spring.data4.ExposedReferencedBy
+import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
+import org.jetbrains.exposed.v1.spring.data4.ExposedProperty
 import org.springframework.core.annotation.AnnotatedElementUtils
 import org.springframework.data.annotation.Transient
 import org.springframework.data.mapping.model.SimpleTypeHolder
@@ -18,7 +18,7 @@ import kotlin.reflect.jvm.javaGetter
 import kotlin.reflect.jvm.jvmErasure
 
 /**
- * A to-many relation, declared with [ExposedReferencedBy] or inferred by [inferRelation]:
+ * A to-many relation, declared with [ExposedCollection] or inferred by [inferRelation]:
  * the rows of [table] whose [foreignKey] references [parentKey] of the owning table.
  */
 internal sealed class ToManyRelation {
@@ -48,36 +48,36 @@ internal class JoinRelation(
  * Invalid declarations fail with an [IllegalArgumentException].
  */
 @Suppress("UNCHECKED_CAST")
-internal fun toManyRelation(owner: Table, annotation: ExposedReferencedBy, property: String, where: String): ToManyRelation {
-    val name = "@${ExposedReferencedBy::class.simpleName}"
+internal fun toManyRelation(owner: Table, annotation: ExposedCollection, property: String, where: String): ToManyRelation {
+    val name = "@${ExposedCollection::class.simpleName}"
     val child = requireNotNull(annotation.table.objectInstance) {
         "$name on '$property' must name a table object, but ${annotation.table.qualifiedName} is not one ($where)"
     }
     val candidates = child.foreignKeys.filter { it.targetTable === owner && it.references.size == 1 }
     require(candidates.isNotEmpty()) { "Table ${child.tableName} has no foreign key to table ${owner.tableName} ($where)" }
-    val foreignKey: ForeignKeyConstraint = if (annotation.column.isEmpty()) {
+    val foreignKey: ForeignKeyConstraint = if (annotation.property.isEmpty()) {
         require(candidates.size == 1) {
-            "Table ${child.tableName} has ${candidates.size} foreign keys to table ${owner.tableName}, set the column of $name on '$property' ($where)"
+            "Table ${child.tableName} has ${candidates.size} foreign keys to table ${owner.tableName}, set the property of $name on '$property' ($where)"
         }
         candidates.single()
     } else {
-        val column = requireNotNull(TableColumns.of(child).columnFor(annotation.column)) {
-            "Table ${child.tableName} has no column '${annotation.column}' ($name on '$property', $where)"
+        val column = requireNotNull(TableColumns.of(child).columnFor(annotation.property)) {
+            "${noColumnProperty(child, annotation.property)} (property of $name on '$property', $where)"
         }
         requireNotNull(candidates.singleOrNull { column in it.references }) {
-            "Column '${annotation.column}' of table ${child.tableName} is not a foreign key to table ${owner.tableName} ($name on '$property', $where)"
+            "'${annotation.property}' of ${child::class.simpleName} is not a foreign key to table ${owner.tableName} (property of $name on '$property', $where)"
         }
     }
     val (childKey, parentKey) = foreignKey.references.entries.single()
-    if (annotation.target.isEmpty()) return OwnedRelation(parentKey as Column<Any?>, child, childKey as Column<Any?>)
+    if (annotation.targetProperty.isEmpty()) return OwnedRelation(parentKey as Column<Any?>, child, childKey as Column<Any?>)
 
-    val targetKey = requireNotNull(TableColumns.of(child).columnFor(annotation.target)) {
-        "Table ${child.tableName} has no column '${annotation.target}' (target of $name on '$property', $where)"
+    val targetKey = requireNotNull(TableColumns.of(child).columnFor(annotation.targetProperty)) {
+        "${noColumnProperty(child, annotation.targetProperty)} (targetProperty of $name on '$property', $where)"
     }
     val referee = requireNotNull(targetKey.referee) {
-        "Column '${annotation.target}' of table ${child.tableName} is not a foreign key (target of $name on '$property', $where)"
+        "'${annotation.targetProperty}' of ${child::class.simpleName} is not a foreign key (targetProperty of $name on '$property', $where)"
     }
-    require(targetKey != childKey) { "The target of $name on '$property' is the foreign key to the owning table ($where)" }
+    require(targetKey != childKey) { "The targetProperty of $name on '$property' is the foreign key to the owning table ($where)" }
     return JoinRelation(parentKey as Column<Any?>, child, childKey as Column<Any?>, targetKey, referee as Column<Any?>)
 }
 
@@ -89,10 +89,10 @@ internal fun toManyRelation(owner: Table, annotation: ExposedReferencedBy, prope
  * A join candidate is such a table with another single-column foreign key to a table with matching columns.
  *
  * For a class, only properties with backing fields count as stored. All interface properties count.
- * The matcher skips to-many collections, `Map` and `@Transient` properties. It uses [ExposedColumn] names when present.
+ * The matcher skips to-many collections, `Map` and `@Transient` properties. It uses [ExposedProperty] names when present.
  *
  * Returns `null` if [element] is a simple type, so the property isn't a relation. Fails with an [IllegalArgumentException]
- * if there is no candidate or more than one, the message lists them and names the attribute of [ExposedReferencedBy] to set.
+ * if there is no candidate or more than one, the message lists them and names the attribute of [ExposedCollection] to set.
  */
 internal fun inferRelation(owner: Table, property: String, element: Class<*>, registry: ExposedTableRegistry, where: String): ToManyRelation? {
     if (!isReferenceType(element)) return null
@@ -104,7 +104,7 @@ internal fun inferRelation(owner: Table, property: String, element: Class<*>, re
             .map { Candidate(foreignKey, it) }
         owned + joins
     }
-    val annotation = "@${ExposedReferencedBy::class.simpleName}"
+    val annotation = "@${ExposedCollection::class.simpleName}"
     require(candidates.isNotEmpty()) {
         "$where is not mapped: no known table has a foreign key to ${owner.tableName} whose rows, or the rows they reference, " +
             "have a column for every property of ${element.simpleName}. Annotate '$property' with $annotation(<Table>::class), " +
@@ -139,10 +139,10 @@ private fun ambiguity(where: String, owner: Table, annotation: String, candidate
     val needsTarget = byTable.any { (_, inTable) -> inTable.groupBy { it.foreignKey.childColumn }.values.any { it.size > 1 } }
     val arguments = listOfNotNull(
         byTable.joinToString(" or ") { (table, _) -> "${table::class.simpleName}::class" },
-        "column = \"...\"".takeIf { needsColumn },
-        "target = \"...\"".takeIf { needsTarget },
+        "property = \"...\"".takeIf { needsColumn },
+        "targetProperty = \"...\"".takeIf { needsTarget },
     )
-    val missing = listOfNotNull("table".takeIf { byTable.size > 1 }, "column".takeIf { needsColumn }, "target".takeIf { needsTarget })
+    val missing = listOfNotNull("table".takeIf { byTable.size > 1 }, "property".takeIf { needsColumn }, "targetProperty".takeIf { needsTarget })
     return "$where is ambiguous, these relations to ${owner.tableName} fit: ${candidates.joinToString()}. " +
         "Annotate it with $annotation(${arguments.joinToString()}) to choose one (set the ${missing.joinToString(" and ")})"
 }
@@ -151,7 +151,7 @@ private val ForeignKeyConstraint.childColumn: Column<*> get() = references.keys.
 
 private val ForeignKeyConstraint.parentColumn: Column<*> get() = references.values.single()
 
-/** `Table.property`, the Kotlin names of the table object and the column, as used in [ExposedReferencedBy]. */
+/** `Table.property`, the Kotlin names of the table object and the column, as used in [ExposedCollection]. */
 private fun kotlinName(column: Column<*>): String {
     val property = TableColumns.of(column.table).columns.entries.firstOrNull { it.value === column }?.key ?: column.name
     return "${column.table::class.simpleName}.$property"
@@ -180,13 +180,28 @@ internal fun toManyElement(type: KType): Class<*>? {
 }
 
 /**
- * The column of [table] for [property] of [owner]: the column named by [ExposedColumn], or the one with the same Kotlin name.
- * A name in [ExposedColumn] that isn't a column fails with an [IllegalArgumentException].
+ * The column of [table] for [property] of [owner]: the column named by [ExposedProperty], or the one with the same Kotlin name.
+ * A name in [ExposedProperty] that isn't a column property of the table object fails with an [IllegalArgumentException].
  */
 internal fun columnFor(table: Table, owner: Class<*>, property: String): Column<Any?>? {
-    val explicit = findPropertyAnnotation(owner, property, ExposedColumn::class.java)?.name ?: return TableColumns.of(table).columnFor(property)
+    val explicit = findPropertyAnnotation(owner, property, ExposedProperty::class.java)?.name ?: return TableColumns.of(table).columnFor(property)
     return requireNotNull(TableColumns.of(table).columnFor(explicit)) {
-        "@${ExposedColumn::class.simpleName}(\"$explicit\") on ${owner.simpleName}.$property: table ${table.tableName} has no such column"
+        "@${ExposedProperty::class.simpleName}(\"$explicit\") on ${owner.simpleName}.$property: ${noColumnProperty(table, explicit)}"
+    }
+}
+
+/**
+ * The message for a [name] that is not a column property of the [table] object. If [name] is the database name of a column,
+ * the message gives the property to use.
+ */
+internal fun noColumnProperty(table: Table, name: String): String {
+    val columns = TableColumns.of(table).columns
+    val objectName = table::class.simpleName
+    val byDatabaseName = columns.entries.firstOrNull { it.value.name.equals(name, ignoreCase = true) }?.key
+    return if (byDatabaseName != null) {
+        "$objectName has no column property '$name'. '$name' is the database name of the column property '$byDatabaseName', use \"$byDatabaseName\""
+    } else {
+        "$objectName has no column property '$name'. Its column properties are: ${columns.keys.sorted().joinToString()}"
     }
 }
 

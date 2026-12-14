@@ -30,7 +30,7 @@ import org.springframework.data.core.PropertyPath
 import org.springframework.transaction.support.TransactionTemplate
 
 /**
- * To-many relations without `@ExposedReferencedBy`: they are inferred from the foreign keys of the scanned tables.
+ * To-many relations without `@ExposedCollection`: they are inferred from the foreign keys of the scanned tables.
  * `Shop.orders` and `ShopOrder.items` are owned (one-to-many), `ShopOrder.tags` goes through the join table [ShopOrderTags],
  * `ShopEmployee.reports` references its own table.
  *
@@ -363,13 +363,13 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     fun testAmbiguousHopFailsAtCreationWithThePath() {
         // the aggregate reads BankAccount.outgoing too, so creating the repository already fails while reading it
         val messages = creationFailure(BankRepository::class.java, BankAccounts, BankTransfers)
-        assertMentions(messages, "BankAccount.outgoing", "BankTransfers.from", "BankTransfers.to", "column")
+        assertMentions(messages, "BankAccount.outgoing", "BankTransfers.from", "BankTransfers.to", "property = ")
 
         // resolving the query path names the path
         val mappings = ExposedMappings(tables = ExposedTableRegistry(listOf(BankAccounts, BankTransfers)))
         val paths = PropertyPathResolver(EntityMetadata(Banks, mappings.persistentEntity(Bank::class.java), mappings), mappings)
         val exception = assertThrows<IllegalArgumentException> { paths.resolve(PropertyPath.from("accounts.outgoing.amount", Bank::class.java)) }
-        assertMentions(listOf(exception.message!!), "BankAccount.outgoing", "column", "path 'accounts.outgoing.amount'")
+        assertMentions(listOf(exception.message!!), "BankAccount.outgoing", "property = ", "path 'accounts.outgoing.amount'")
         val toMany = assertThrows<IllegalArgumentException> { paths.resolveToMany(PropertyPath.from("accounts.outgoing", Bank::class.java)) }
         assertMentions(listOf(toMany.message!!), "BankAccount.outgoing", "path 'accounts.outgoing'")
     }
@@ -390,13 +390,13 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     @Test
     fun testAmbiguousForeignKeyFailsAtCreation() {
         val messages = creationFailure(AccountRepository::class.java, Transfers)
-        assertMentions(messages, "Account.outgoing", "Transfers.from", "Transfers.to", "column")
+        assertMentions(messages, "Account.outgoing", "Transfers.from", "Transfers.to", "property = ")
     }
 
     @Test
     fun testAmbiguousJoinTargetFailsAtCreation() {
         val messages = creationFailure(BoardRepository::class.java, BoardTagLinks)
-        assertMentions(messages, "Board.tags", "BoardTagLinks.primary", "BoardTagLinks.secondary", "target")
+        assertMentions(messages, "Board.tags", "BoardTagLinks.primary", "BoardTagLinks.secondary", "targetProperty = ")
     }
 
     @Test
@@ -475,8 +475,8 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
                 "BoardTagLinks.board with target BoardTagLinks.primary (many-to-many to tags), " +
                 "BoardTagLinks.board with target BoardTagLinks.secondary (many-to-many to tags), " +
                 "BoardFeaturedTags.board with target BoardFeaturedTags.tag (many-to-many to tags). " +
-                "Annotate it with @ExposedReferencedBy(BoardTagLinks::class or BoardFeaturedTags::class, target = \"...\") " +
-                "to choose one (set the table and target)",
+                "Annotate it with @ExposedCollection(BoardTagLinks::class or BoardFeaturedTags::class, targetProperty = \"...\") " +
+                "to choose one (set the table and targetProperty)",
         )
     }
 
@@ -491,7 +491,7 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     @Test
     fun testUnregisteredChildTableFailsAtCreation() {
         val messages = creationFailure(NestedShopRepository::class.java)
-        assertMentions(messages, "Shop.orders", "@ExposedReferencedBy")
+        assertMentions(messages, "Shop.orders", "@ExposedCollection")
     }
 
     @Test
@@ -563,7 +563,7 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     data class AnnotatedAccount(
         val id: Long? = null,
         val name: String,
-        @ExposedReferencedBy(Transfers::class, column = "from") val outgoing: List<Transfer> = emptyList(),
+        @ExposedCollection(Transfers::class, property = "from") val outgoing: List<Transfer> = emptyList(),
     )
 
     @ExposedRepository(table = Accounts::class)
@@ -594,13 +594,13 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     data class PrimaryTagBoard(
         val id: Long? = null,
         val name: String,
-        @ExposedReferencedBy(BoardTagLinks::class, target = "primary") val tags: Set<Tag> = emptySet(),
+        @ExposedCollection(BoardTagLinks::class, targetProperty = "primary") val tags: Set<Tag> = emptySet(),
     )
 
     data class SecondaryTagBoard(
         val id: Long? = null,
         val name: String,
-        @ExposedReferencedBy(BoardTagLinks::class, target = "secondary") val tags: Set<Tag> = emptySet(),
+        @ExposedCollection(BoardTagLinks::class, targetProperty = "secondary") val tags: Set<Tag> = emptySet(),
     )
 
     @ExposedRepository(table = Boards::class)
@@ -695,7 +695,7 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
         )
     }
 
-    data class AddressBook(val id: Long? = null, val name: String, @ExposedColumn("addressesText") val addresses: List<BookAddress> = emptyList())
+    data class AddressBook(val id: Long? = null, val name: String, @ExposedProperty("addressesText") val addresses: List<BookAddress> = emptyList())
 
     /** Declares no annotation of its own: `addresses` is read from the entity's column. */
     data class AddressBookView(val name: String, val addresses: List<BookAddress>)
