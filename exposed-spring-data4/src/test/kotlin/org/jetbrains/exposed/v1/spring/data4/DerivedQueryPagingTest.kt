@@ -129,6 +129,29 @@ open class DerivedQueryPagingTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testTopPageLimitIsAppliedAcrossPagesAndUnpagedRequests() {
+        seed()
+        val first = repository.findTop2PageByAgeGreaterThan(0, PageRequest.of(0, 1, Sort.by("age")))
+        assertEquals(listOf("Ann"), first.content.orderedNames())
+        assertEquals(2L, first.totalElements)
+        assertTrue(first.hasNext())
+
+        val second = repository.findTop2PageByAgeGreaterThan(0, PageRequest.of(1, 1, Sort.by("age")))
+        assertEquals(listOf("Bob"), second.content.orderedNames())
+        assertEquals(2L, second.totalElements)
+        assertFalse(second.hasNext())
+
+        val beyondLimit = repository.findTop2PageByAgeGreaterThan(0, PageRequest.of(2, 1, Sort.by("age")))
+        assertTrue(beyondLimit.content.isEmpty())
+        assertEquals(2L, beyondLimit.totalElements)
+
+        val unpaged = repository.findTop2PageByAgeGreaterThan(0, Pageable.unpaged())
+        assertEquals(listOf("Ann", "Bob"), unpaged.content.orderedNames())
+        assertEquals(2L, unpaged.totalElements)
+    }
+
+
+    @Test
     fun testPageableSortByUnknownPropertyFails() {
         seed()
         assertThrows<Exception> { repository.findPageByAgeGreaterThan(0, PageRequest.of(0, 2, Sort.by("doesNotExist"))) }
@@ -170,6 +193,26 @@ open class DerivedQueryPagingTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testTopSliceLimitIsAppliedAcrossPagesAndUnpagedRequests() {
+        seed()
+        val first = repository.findTop2SliceByAgeGreaterThan(0, PageRequest.of(0, 1, Sort.by("age")))
+        assertEquals(listOf("Ann"), first.content.orderedNames())
+        assertTrue(first.hasNext())
+
+        val second = repository.findTop2SliceByAgeGreaterThan(0, PageRequest.of(1, 1, Sort.by("age")))
+        assertEquals(listOf("Bob"), second.content.orderedNames())
+        assertFalse(second.hasNext())
+
+        val beyondLimit = repository.findTop2SliceByAgeGreaterThan(0, PageRequest.of(2, 1, Sort.by("age")))
+        assertTrue(beyondLimit.content.isEmpty())
+        assertFalse(beyondLimit.hasNext())
+
+        val unpaged = repository.findTop2SliceByAgeGreaterThan(0, Pageable.unpaged())
+        assertEquals(listOf("Ann", "Bob"), unpaged.content.orderedNames())
+        assertFalse(unpaged.hasNext())
+    }
+
+    @Test
     fun testIteratingAllSlicesWithNextPageable() {
         seed()
         val names = mutableListOf<String>()
@@ -192,13 +235,37 @@ open class DerivedQueryPagingTest : ExposedSpringDataTestBase() {
             repository.findListByAgeGreaterThan(0, PageRequest.of(1, 2, Sort.by("age"))).orderedNames()
         )
     }
+
+    @Test
+    fun testTopListLimitIsAppliedAcrossPagesAndUnpagedRequests() {
+        seed()
+        assertEquals(
+            listOf("Ann"),
+            repository.findTop2ListByAgeGreaterThan(0, PageRequest.of(0, 1, Sort.by("age"))).orderedNames()
+        )
+        assertEquals(
+            listOf("Bob"),
+            repository.findTop2ListByAgeGreaterThan(0, PageRequest.of(1, 1, Sort.by("age"))).orderedNames()
+        )
+        assertEquals(
+            emptyList<String>(),
+            repository.findTop2ListByAgeGreaterThan(0, PageRequest.of(2, 1, Sort.by("age"))).orderedNames()
+        )
+        assertEquals(
+            listOf("Ann", "Bob"),
+            repository.findTop2ListByAgeGreaterThan(0, Pageable.unpaged()).orderedNames()
+        )
+    }
 }
 
 @ExposedRepository(table = Customers::class)
 interface PagingCustomerRepository : ExposedCrudRepository<Customer, Long> {
     fun findPageByAgeGreaterThan(age: Int, pageable: Pageable): Page<Customer>
+    fun findTop2PageByAgeGreaterThan(age: Int, pageable: Pageable): Page<Customer>
     fun findByNameContainingIgnoreCase(name: String, pageable: Pageable): Page<Customer>
     fun findSliceByAgeGreaterThan(age: Int, pageable: Pageable): Slice<Customer>
+    fun findTop2SliceByAgeGreaterThan(age: Int, pageable: Pageable): Slice<Customer>
     fun findListByAgeGreaterThan(age: Int, pageable: Pageable): List<Customer>
+    fun findTop2ListByAgeGreaterThan(age: Int, pageable: Pageable): List<Customer>
     fun findByAgeGreaterThanOrderByActiveAsc(age: Int, pageable: Pageable): Page<Customer>
 }

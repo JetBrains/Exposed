@@ -27,6 +27,7 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
     private val metadata = projectionResolver.metadata
     private val table = metadata.table
     private val tree = PartTree(method.name, method.entityInformation.javaType)
+    private val treeMaxResults = tree.maxResults?.takeIf { tree.isLimiting }
 
     init {
         tree.parts.forEach { part ->
@@ -58,21 +59,26 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
             tree.isDelete -> delete(query, converter)
             method.isPageQuery -> {
                 val pageable = accessor.pageable
+                val maxResults = treeMaxResults
                 val countQuery = query.copy()
-                val content = query.paged(pageable).map(converter::convert)
-                PageableExecutionUtils.getPage(content, pageable, countQuery::count)
+                val content = query.paged(pageable, maxResults).map(converter::convert)
+                PageableExecutionUtils.getPage(content, pageable) {
+                    val count = countQuery.count()
+                    maxResults?.let { minOf(count, it.toLong()) } ?: count
+                }
             }
             method.isSliceQuery -> {
                 val pageable = accessor.pageable
+                val maxResults = treeMaxResults
                 if (pageable.isUnpaged) {
-                    SliceImpl(query.map(converter::convert), pageable, false)
+                    SliceImpl(query.paged(pageable, maxResults).map(converter::convert), pageable, false)
                 } else {
-                    val rows = query.limit(pageable.pageSize + 1).offset(pageable.offset).map(converter::convert)
+                    val rows = query.sliced(pageable, maxResults).map(converter::convert)
                     SliceImpl(rows.take(pageable.pageSize), pageable, rows.size > pageable.pageSize)
                 }
             }
             method.isCollectionQuery || method.isStreamQuery -> {
-                val result = query.paged(accessor.pageable).limited(accessor).map(converter::convert)
+                val result = query.paged(accessor.pageable, treeMaxResults).map(converter::convert)
                 if (method.isStreamQuery) result.stream() else result
             }
             else -> {
@@ -97,12 +103,8 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
         return rows.map(converter::convert)
     }
 
-    private fun Query.limited(accessor: ParametersParameterAccessor) = apply {
-        maxResults(accessor)?.let { limit(it) }
-    }
-
     private fun maxResults(accessor: ParametersParameterAccessor): Int? = listOfNotNull(
-        tree.maxResults?.takeIf { tree.isLimiting },
+        treeMaxResults,
         accessor.limit.takeIf { it.isLimited }?.max(),
     ).minOrNull()
 
@@ -204,7 +206,24 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
         order.property to row[metadata.requireColumn(order.property)].unwrapEntityId()
     }
 
-    private fun Query.paged(p: Pageable) = apply { if (p.isPaged) limit(p.pageSize).offset(p.offset) }
+    private fun Query.paged(pageable: Pageable, maxResults: Int?) = apply {
+        val offset = if (pageable.isPaged) pageable.offset else 0L
+        val remaining = maxResults?.let { (it.toLong() - offset).coerceAtLeast(0L).toInt() }
+        val pageSize = pageable.takeIf { it.isPaged }?.pageSize
+        val limit = when {
+            pageSize != null && remaining != null -> minOf(pageSize, remaining)
+            pageSize != null -> pageSize
+            else -> remaining
+        }
+        limit?.let { limit(it) }
+        if (pageable.isPaged) offset(pageable.offset)
+    }
+
+    private fun Query.sliced(pageable: Pageable, maxResults: Int?) = apply {
+        val remaining = maxResults?.let { (it.toLong() - pageable.offset).coerceAtLeast(0L).toInt() }
+        val limit = remaining?.let { minOf(pageable.pageSize + 1, it) } ?: (pageable.pageSize + 1)
+        limit(limit).offset(pageable.offset)
+    }
 
     private fun converter(accessor: ParametersParameterAccessor): RowConverter<*> =
         staticConverter ?: projectionResolver.converterFor(
