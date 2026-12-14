@@ -108,6 +108,7 @@ public final class org/jetbrains/exposed/v1/spring/data4/repository/ExposedRepos
 	public fun <init> ()V
 	public fun getModuleIdentifier ()Ljava/lang/String;
 	public fun getModuleName ()Ljava/lang/String;
+	public fun getRepositoryAotProcessor ()Ljava/lang/Class;
 	public fun getRepositoryFactoryBeanClassName ()Ljava/lang/String;
 	public fun postProcess (Lorg/springframework/beans/factory/support/BeanDefinitionBuilder;Lorg/springframework/data/repository/config/AnnotationRepositoryConfigurationSource;)V
 	public fun registerBeansForRoot (Lorg/springframework/beans/factory/support/BeanDefinitionRegistry;Lorg/springframework/data/repository/config/RepositoryConfigurationSource;)V
