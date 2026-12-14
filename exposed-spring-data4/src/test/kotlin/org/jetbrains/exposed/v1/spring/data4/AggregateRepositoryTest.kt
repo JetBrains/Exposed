@@ -8,6 +8,8 @@ import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.spring.data4.event.AfterConvertCallback
+import org.jetbrains.exposed.v1.spring.data4.event.BeforeSaveCallback
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedTableRegistry
 import org.jetbrains.exposed.v1.spring.data4.query.query
 import org.jetbrains.exposed.v1.spring.data4.repository.ExposedRepositoryFactory
@@ -27,6 +29,7 @@ import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.ScrollPosition
 import org.springframework.data.domain.Sort
 import org.springframework.data.domain.Window
+import org.springframework.data.mapping.callback.EntityCallbacks
 import org.springframework.data.support.WindowIterator
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -282,6 +285,29 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
         assertEquals(1L, buyers.count())
     }
 
+    @Test
+    fun testCallbacksRunOnlyForTheEntityOfTheRepository() {
+        val saved = mutableListOf<Any>()
+        val converted = mutableListOf<Any>()
+        val callbacks = EntityCallbacks.create(
+            object : BeforeSaveCallback<Any> {
+                override fun onBeforeSave(entity: Any, table: Table): Any = entity.also { saved += it }
+            },
+            object : AfterConvertCallback<Any> {
+                override fun onAfterConvert(entity: Any, table: Table): Any = entity.also { converted += it }
+            },
+        )
+        val tables = ExposedTableRegistry(listOf(PurchaseLines, PurchaseNotes, PurchaseLabels))
+        val repository = ExposedRepositoryFactory(tables = tables, entityCallbacks = callbacks).getRepository(PlainPurchaseRepository::class.java)
+
+        val purchase = repository.save(purchase("first", buyer("Ann"), PurchaseLine(article = "Pen", quantity = 1)))
+        repository.findById(purchase.id!!)
+
+        // not for the owned line and not for the referenced buyer
+        assertEquals(listOf<Class<*>>(Purchase::class.java), saved.map { it.javaClass })
+        assertEquals(listOf<Class<*>>(Purchase::class.java), converted.map { it.javaClass })
+    }
+
     // ---- many-to-many rows are only read ----
 
     @Test
@@ -400,6 +426,9 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
         fun findByNote(note: String): List<PurchaseWithKeys>
         fun findKeysByNote(note: String): List<PurchaseKeys>
     }
+
+    @ExposedRepository(table = Purchases::class)
+    interface PlainPurchaseRepository : ExposedCrudRepository<Purchase, Long>
 
     object Warehouses : LongIdTable("warehouses") {
         val name = varchar("name", 255)

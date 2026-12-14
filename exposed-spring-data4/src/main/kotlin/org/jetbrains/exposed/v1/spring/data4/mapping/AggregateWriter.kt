@@ -20,6 +20,10 @@ import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.springframework.dao.InvalidDataAccessApiUsageException
+import org.springframework.data.annotation.CreatedBy
+import org.springframework.data.annotation.CreatedDate
+import org.springframework.data.annotation.LastModifiedBy
+import org.springframework.data.annotation.LastModifiedDate
 import org.springframework.data.annotation.Version
 import kotlin.reflect.KType
 import kotlin.reflect.full.memberProperties
@@ -39,6 +43,7 @@ import kotlin.reflect.jvm.jvmErasure
  *
  * The element type of an owned collection can't have a `@Version` property. Only the row of the entity of a repository has a version.
  * The repository writes that row on every save, so its version check covers the owned rows.
+ * Entity callbacks, lifecycle events and auditing run only for the entity of a repository, so auditing annotations are rejected as well.
  *
  * Rows are matched by the primary key of their table, if the type maps all of its columns: missing rows are inserted, existing ones updated
  * and rows that are no longer in the collection deleted, so rows keep their identity. Without such a key, rows are matched by all their
@@ -255,7 +260,13 @@ internal class AggregateWriter(private val table: Table, private val type: Class
     }
 
     private companion object {
-        val ENTITY_ONLY_ANNOTATIONS: List<Class<out Annotation>> = listOf(Version::class.java)
+        val ENTITY_ONLY_ANNOTATIONS: List<Class<out Annotation>> = listOf(
+            Version::class.java,
+            CreatedDate::class.java,
+            CreatedBy::class.java,
+            LastModifiedDate::class.java,
+            LastModifiedBy::class.java,
+        )
 
         @Suppress("UNCHECKED_CAST")
         fun matches(columns: List<Column<*>>, values: List<Any?>): Op<Boolean> = columns.zip(values).map { (column, value) ->

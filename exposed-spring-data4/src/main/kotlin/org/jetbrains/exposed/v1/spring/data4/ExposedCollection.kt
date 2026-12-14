@@ -39,8 +39,11 @@ import kotlin.reflect.KClass
  * - With [targetProperty], [table] is a join table (many-to-many). The elements are the rows referenced by its foreign key column [targetProperty].
  *   These rows and the rows of [table] are only loaded, never written.
  *
- * The element type of an owned collection can't have a `@Version` property, repository creation fails for it. The `@Version` of
- * the parent covers the owned rows, because every save writes the parent row.
+ * Entity callbacks, lifecycle events and auditing run only for the entity of the repository, not for the elements of its collections.
+ * Repository creation fails if the element type of an owned collection has one of these annotations:
+ *
+ * - `@Version`. The `@Version` of the parent covers the owned rows, because every save writes the parent row.
+ * - `@CreatedDate`, `@CreatedBy`, `@LastModifiedDate` or `@LastModifiedBy`.
  *
  * Deleting the parent deletes only the parent row. The rows of [table] follow the `onDelete` rule of their foreign key:
  * `CASCADE` deletes them, `SET_NULL` sets the key to `NULL`, and `RESTRICT` makes the delete fail. Without a rule, the database default applies,

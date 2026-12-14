@@ -132,6 +132,19 @@ internal class EntityConverter<T : Any>(
 }
 
 /**
+ * Reads rows as the entity of [converter] without the `AfterConvert` step. Used for an entity that is nested in another object
+ * (a referenced entity or an element of a collection): callbacks and events run only for the entity that a repository returns.
+ */
+internal class NestedEntityConverter<T : Any>(private val converter: EntityConverter<T>, type: Class<*>) : RowConverter<T>(type) {
+    override val columns: List<Column<*>> get() = converter.columns
+    override val narrowsSelect: Boolean = false
+
+    override fun convertAll(rows: List<ResultRow>): List<T> = converter.convertAllWithoutAfterConvert(rows)
+
+    override fun read(row: ResultRow, value: (String) -> Any?): T = error("Not used, see convertAll")
+}
+
+/**
  * Calls the primary constructor of the DTO [type] with the values of its parameters, read from [source]:
  * optional parameters without a column are left out, and every value must fit the entity property it comes from.
  */

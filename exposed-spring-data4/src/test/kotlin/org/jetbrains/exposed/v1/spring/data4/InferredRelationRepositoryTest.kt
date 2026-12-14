@@ -27,10 +27,12 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.data.annotation.CreatedDate
 import org.springframework.data.annotation.Transient
 import org.springframework.data.annotation.Version
 import org.springframework.data.core.PropertyPath
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Instant
 
 /**
  * To-many relations without `@ExposedCollection`: they are inferred from the foreign keys of the scanned tables.
@@ -558,6 +560,16 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testAuditingAnnotationOnOwnedElementFailsAtCreation() {
+        val messages = creationFailure(AuditedLineInvoiceRepository::class.java, InvoiceLines)
+        assertMentions(
+            messages,
+            "AuditedLineInvoice.lines: the element type AuditedLine has the @CreatedDate property 'createdAt'. " +
+                "@CreatedDate works only on the entity of a repository, not on the rows that the entity owns. Remove the annotation",
+        )
+    }
+
+    @Test
     fun testTransientCollectionIsNotARelation() {
         val repository = ExposedRepositoryFactory().getRepository(TransientCollectionRepository::class.java)
         val saved = repository.save(ShopWithCache(name = "Pens", cached = listOf(CachedOrder("A-1"))))
@@ -726,6 +738,13 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
 
     @ExposedRepository(table = Invoices::class)
     interface VersionedLineInvoiceRepository : ExposedCrudRepository<VersionedLineInvoice, Long>
+
+    data class AuditedLine(val id: Long? = null, val text: String, @CreatedDate val createdAt: Instant? = null)
+
+    data class AuditedLineInvoice(val id: Long? = null, val number: String, val lines: List<AuditedLine> = emptyList())
+
+    @ExposedRepository(table = Invoices::class)
+    interface AuditedLineInvoiceRepository : ExposedCrudRepository<AuditedLineInvoice, Long>
 
     data class CachedOrder(val number: String)
 

@@ -98,7 +98,8 @@ internal class ExposedMappings(
     }
 
     /**
-     * Reads rows of [table] as [type]: an entity of the table, a DTO or a closed interface projection, mapped by property names.
+     * Reads rows of [table] as the nested [type]: an entity of the table, a DTO or a closed interface projection, mapped by property names.
+     * No `AfterConvert` callback or event runs for a nested entity.
      * [via] is the property that holds the type (`Owner.property`). Fails with an [IllegalArgumentException] if the types form a cycle.
      */
     fun converter(table: Table, type: Class<*>, via: String? = null): RowConverter<*> {
@@ -110,7 +111,7 @@ internal class ExposedMappings(
         val type = key.type
         return when {
             type.isInterface -> InterfaceConverter(type, projectionFactory, TableSource(table, this))
-            table is IdTable<*> && isEntityOf(table, type) -> createResolver(key, table).entityConverter
+            table is IdTable<*> && isEntityOf(table, type) -> NestedEntityConverter(createResolver(key, table).entityConverter, type)
             isReferenceType(type) -> ConstructorConverter(type.kotlin, TableSource(table, this))
             else -> error("Rows of table ${table.tableName} can't be converted to ${type.name}, it needs to be a class or an interface with properties")
         }
