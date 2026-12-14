@@ -10,9 +10,11 @@ import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
 import org.jetbrains.exposed.v1.core.vendors.currentDialect
 import org.jetbrains.exposed.v1.jdbc.*
 import org.jetbrains.exposed.v1.spring.data4.ExposedCrudRepository
+import org.jetbrains.exposed.v1.spring.data4.mapping.AggregateWriter
+import org.jetbrains.exposed.v1.spring.data4.mapping.IN_LIST_CHUNK_SIZE
 import org.jetbrains.exposed.v1.spring.data4.mapping.ProjectionResolver
-import org.jetbrains.exposed.v1.spring.data4.mapping.orderBy
 import org.jetbrains.exposed.v1.spring.data4.mapping.unwrapEntityId
+import org.jetbrains.exposed.v1.spring.data4.query.SortedSource
 import org.springframework.dao.IncorrectUpdateSemanticsDataAccessException
 import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.data.domain.Page
@@ -24,8 +26,6 @@ import org.springframework.data.support.PageableExecutionUtils
 import org.springframework.transaction.annotation.Transactional
 import java.util.*
 
-internal const val IN_LIST_CHUNK_SIZE = 1000
-
 @Suppress("UNCHECKED_CAST")
 @Transactional(readOnly = true)
 internal open class SimpleExposedRepository<T : Any, ID : Any>(
@@ -36,6 +36,10 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
     private val table = metadata.table
     private val entityConverter = projectionResolver.entityConverter
     private val lifecycle = projectionResolver.lifecycle
+
+    // created with the repository, so an entity that can't be written fails at repository creation
+    private val writer = projectionResolver.writer
+
     private val versionColumn: Column<Any?>? = metadata.versionColumn
     private val databaseGeneratedColumns = table.columns.filter {
         it != table.id && (it.defaultValueInDb() != null || it.isDatabaseGenerated())
@@ -53,6 +57,9 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
      *
      * The `BeforeConvert` and `BeforeSave` callbacks run for each entity before any statement, the `AfterSave` callbacks
      * for each saved row after all statements, both in the order of [entities].
+     *
+     * Referenced entities (e.g. `customer: Customer`) and the elements of many-to-many collections are not saved, only their key
+     * is stored. Owned to-many rows and the rows of join tables are saved after the row of their entity, see [AggregateWriter].
      */
     @Transactional
     override fun <S : T> saveAll(entities: Iterable<S>): List<S> {
@@ -69,11 +76,11 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         existingIndices.forEach { index ->
             savedRows[index] = SavedRow(updateRow(toSave[index]), null)
         }
-
         val resultById = LinkedHashMap<ID, T>()
         savedRows.forEachIndexed { index, savedRow ->
             val row = checkNotNull(savedRow)
-            resultById[row.id] = persistedEntity(toSave[index], row, isNew[index])
+            val savedEntity = persistedEntity(toSave[index], row, isNew[index])
+            resultById[row.id] = saveOwnedRows(savedEntity, row.id, isNew[index])
         }
         val readBackIds = savedRows.mapIndexedNotNull { index, savedRow ->
             savedRow?.takeIf { requiresReadBack(toSave[index], isNew[index], it) }?.id
@@ -91,8 +98,8 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         val isNew = entityInformation.isNew(entity)
         val toSave = prepareSave(entity)
         val savedRow = if (isNew) insertRow(toSave) else SavedRow(updateRow(toSave), null)
-        val savedEntity = persistedEntity(toSave, savedRow, isNew)
-        val result = if (requiresReadBack(toSave, isNew, savedRow)) {
+        val savedEntity = saveOwnedRows(persistedEntity(toSave, savedRow, isNew), savedRow.id, isNew)
+        val result = if (requiresReadBack(savedEntity, isNew, savedRow)) {
             findRowWithoutAfterConvert(savedRow.id)
                 ?: error("Saved row with id ${savedRow.id} not found in table ${table.tableName}")
         } else {
@@ -101,22 +108,26 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         return lifecycle.afterSave(result) as S
     }
 
-    private fun prepareSave(entity: T): T = lifecycle.beforeSave(lifecycle.beforeConvert(entity))
+    private fun prepareSave(entity: T): T = lifecycle.beforeSave(lifecycle.beforeConvert(entity)).also(writer::requireSavedElements)
+
+    @Suppress("UNCHECKED_CAST")
+    private fun saveOwnedRows(entity: T, id: ID, isNew: Boolean): T =
+        writer.syncCollections(entity, isNew) { column -> if (column == table.id) id else null } as T
 
     override fun findAll(): List<T> = table
         .selectAll()
         .toEntities()
 
-    override fun findAll(sort: Sort): List<T> = table
-        .selectAll()
-        .orderBy(sort, metadata)
-        .toEntities()
+    override fun findAll(sort: Sort): List<T> = sorted(sort).toEntities()
 
     override fun findAll(pageable: Pageable): Page<T> {
-        val query = table.selectAll().orderBy(pageable.sort, metadata)
+        val query = sorted(pageable.sort)
         if (pageable.isPaged) query.limit(pageable.pageSize).offset(pageable.offset)
         return PageableExecutionUtils.getPage(query.toEntities(), pageable) { count() }
     }
+
+    /** All rows ordered by [sort], which may go through referenced tables (see [SortedSource]). */
+    private fun sorted(sort: Sort): Query = SortedSource(table, projectionResolver.paths, sort).select(table.columns)
 
     override fun findAllById(ids: Iterable<ID>): List<T> =
         ids.distinct().chunked(IN_LIST_CHUNK_SIZE).flatMap { chunk ->
@@ -134,6 +145,7 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         .selectAll()
         .count()
 
+    // deletes only rows of the table: the rows referencing them follow the ON DELETE rule of their foreign key
     @Transactional
     override fun deleteById(id: ID) {
         table.deleteWhere { table.id eq id }
@@ -156,7 +168,9 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
 
     @Transactional
     override fun deleteAllById(ids: Iterable<ID>) {
-        ids.distinct().chunked(IN_LIST_CHUNK_SIZE).forEach { chunk -> table.deleteWhere { table.id inList chunk } }
+        ids.distinct().chunked(IN_LIST_CHUNK_SIZE).forEach { chunk ->
+            table.deleteWhere { table.id inList chunk }
+        }
     }
 
     @Transactional
@@ -187,6 +201,7 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         if (isNew && entity is Persistable<*>) return true
         if (databaseGeneratedColumns.isEmpty()) return false
         return savedRow.returnedValues == null ||
+            databaseGeneratedColumns.any { it !in savedRow.returnedValues.fieldIndex } ||
             !currentDialect.supportsGeneratedKeysRetrieval ||
             currentDialect.supportsOnlyIdentifiersInGeneratedKeys
     }
@@ -199,7 +214,7 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         }
         savedRow.returnedValues?.let { row ->
             metadata.mappedProperties.forEach { (property, column) ->
-                if (row.fieldIndex.containsKey(column)) {
+                if (column in databaseGeneratedColumns && row.fieldIndex.containsKey(column)) {
                     result = metadata.withValue(result, property, row[column].unwrapEntityId())
                 }
             }
@@ -258,11 +273,11 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
 
     private fun findRowsWithoutAfterConvert(ids: List<ID>): Map<ID, T> =
         ids.distinct().chunked(IN_LIST_CHUNK_SIZE).flatMap { chunk ->
-            table.selectAll().where { table.id inList chunk }
-                .map { it[table.id].value to entityConverter.convertWithoutAfterConvert(it) }
+            val rows = table.selectAll().where { table.id inList chunk }.toList()
+            rows.map { it[table.id].value }.zip(entityConverter.convertAllWithoutAfterConvert(rows))
         }.toMap()
 
     private data class SavedRow<ID : Any>(val id: ID, val returnedValues: ResultRow?)
 
-    private fun Query.toEntities(): List<T> = map(entityConverter::convert)
+    private fun Query.toEntities(): List<T> = entityConverter.convertAll(toList())
 }

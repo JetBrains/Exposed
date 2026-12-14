@@ -21,7 +21,12 @@ fun interface AfterSaveCallback<T : Any> : EntityCallback<T> {
     fun onAfterSave(entity: T, table: Table): T
 }
 
-/** Runs after a row was converted to the entity type. It isn't called for DTO, interface or `ResultRow` projections. */
+/**
+ * Runs after a row was converted to the entity type of the repository. It isn't called for:
+ *
+ * - DTO, interface or `ResultRow` projections
+ * - objects that are nested in the entity: referenced objects and the elements of its collections
+ */
 fun interface AfterConvertCallback<T : Any> : EntityCallback<T> {
     fun onAfterConvert(entity: T, table: Table): T
 }

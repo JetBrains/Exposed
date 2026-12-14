@@ -1,2 +1,4 @@
 org.springframework.aot.hint.RuntimeHintsRegistrar=\
 org.jetbrains.exposed.v1.spring.data4.aot.ExposedSpringDataRuntimeHints
+org.springframework.beans.factory.aot.BeanRegistrationAotProcessor=\
+org.jetbrains.exposed.v1.spring.data4.aot.ExposedTableRegistryAotProcessor

@@ -3,6 +3,7 @@ package org.jetbrains.exposed.v1.spring.data4.repository
 import org.jetbrains.exposed.v1.spring.data4.ExposedBaseRepository
 import org.jetbrains.exposed.v1.spring.data4.auditing.ExposedAuditingRegistrar
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappingContext
+import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedTableRegistry
 import org.jetbrains.exposed.v1.spring7.transaction.SpringTransactionManager
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.getBeanProvider
@@ -16,10 +17,16 @@ internal class ExposedRepositoryFactoryBean<T : ExposedBaseRepository<S, ID>, S 
     repositoryInterface: Class<T>
 ) : TransactionalRepositoryFactoryBeanSupport<T, S, ID>(repositoryInterface) {
     private var mappingContext: ExposedMappingContext? = null
+
+    /** The table registry of the application context, empty if there is none. */
+    var tables: ExposedTableRegistry = ExposedTableRegistry.EMPTY
+        private set
+
     private var entityCallbacks: EntityCallbacks? = null
     private var eventPublisher: ApplicationEventPublisher? = null
     private var auditing: Boolean = false
     private var transactionManagerBeanName: String = "transactionManager"
+    private var transactionManager: PlatformTransactionManager? = null
 
     override fun setTransactionManager(transactionManager: String) {
         super.setTransactionManager(transactionManager)
@@ -33,7 +40,9 @@ internal class ExposedRepositoryFactoryBean<T : ExposedBaseRepository<S, ID>, S 
             "Transaction manager '$transactionManagerBeanName' must be an Exposed SpringTransactionManager, but was " +
                 transactionManager::class.qualifiedName
         }
+        this.transactionManager = transactionManager
         mappingContext = beanFactory.getBeanProvider<ExposedMappingContext>().ifAvailable
+        tables = beanFactory.getBeanProvider<ExposedTableRegistry>().ifAvailable ?: ExposedTableRegistry.EMPTY
         entityCallbacks = EntityCallbacks.create(beanFactory)
         auditing = beanFactory.containsBean(ExposedAuditingRegistrar.AUDITING_HANDLER_BEAN_NAME)
     }
@@ -45,8 +54,10 @@ internal class ExposedRepositoryFactoryBean<T : ExposedBaseRepository<S, ID>, S 
 
     override fun doCreateRepositoryFactory(): RepositoryFactorySupport = ExposedRepositoryFactory(
         mappingContext = mappingContext ?: ExposedMappingContext(),
+        tables = tables,
         entityCallbacks = entityCallbacks,
         eventPublisher = eventPublisher,
         auditing = auditing,
+        transactionManager = transactionManager,
     )
 }

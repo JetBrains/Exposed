@@ -28,6 +28,16 @@ import kotlin.reflect.KClass
  * includes projections returned from `query { }` default methods and wrapper types such as `List`, `Optional`, `Page`,
  * `Slice`, `Window`, and `Stream`.
  *
+ * Spring AOT also registers runtime hints for what the relations need:
+ *
+ * - The nested types of the entities and projections: the types of references and the element types of collections.
+ * - The table objects in the scanned packages.
+ * - The table objects that [ExposedCollection] names.
+ * - The table objects that a foreign key of these tables references.
+ *
+ * An application that Spring AOT processed doesn't scan the class path for table objects when it starts. Spring AOT finds
+ * the table objects in the scanned packages at build time, so the initializers of these table objects run at build time.
+ *
  * Spring AOT can't find projection types that are known only at runtime, such as dynamic projections or a generic
  * `query<T> { }` result. List these types in [ExposedProjections] on the repository interface.
  *

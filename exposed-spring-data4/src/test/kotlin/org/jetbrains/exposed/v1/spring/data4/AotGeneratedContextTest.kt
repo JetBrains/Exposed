@@ -166,8 +166,7 @@ class AotGeneratedContextTest {
     @AfterEach
     fun dropTables() = transactions.executeWithoutResult { SchemaUtils.drop(AotCustomers, AotNotes, AotArticles) }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun <T> inTransaction(block: () -> T): T = transactions.execute { block() } as T
+    private fun <T> inTransaction(block: () -> T): T = transactions.execute { block() }
 
     // ---- the AOT processing and the generated context ----
 

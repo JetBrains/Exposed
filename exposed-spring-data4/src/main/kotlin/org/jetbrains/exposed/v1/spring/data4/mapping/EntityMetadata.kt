@@ -2,41 +2,44 @@ package org.jetbrains.exposed.v1.spring.data4.mapping
 
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
+import org.jetbrains.exposed.v1.spring.data4.ExposedProperty
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
-import kotlin.reflect.full.isSubtypeOf
 import kotlin.reflect.full.memberProperties
-import kotlin.reflect.full.starProjectedType
-import kotlin.reflect.jvm.isAccessible
 
 /**
  * Connects an entity class, as described by the [ExposedMappingContext], to its table: which property is stored in which column.
  *
  * A property is mapped if it is a persistent property of [persistentEntity] and the table object has a [Column] property
- * with the same Kotlin name; the entity's ID property maps to [IdTable.id] even when the names differ. [Column.name] can't
- * be used for this, because it is the SQL name (e.g. `created_at`).
+ * with the same Kotlin name (see [TableColumns]) or the one named by [ExposedProperty]. The entity's ID property maps to
+ * [IdTable.id] even when the names differ. Properties annotated with
+ * [org.jetbrains.exposed.v1.spring.data4.ExposedCollection] have no column; they are read by [ProjectionResolver].
  * Everything about the class itself (id and version property, reading and writing values) comes from [persistentEntity].
  */
 internal class EntityMetadata<T : Any, ID : Any>(
     val table: IdTable<ID>,
     val persistentEntity: ExposedPersistentEntity<T>,
+    mappings: ExposedMappings = ExposedMappings(),
 ) {
     val domainType: KClass<T> = persistentEntity.type.kotlin
 
     private val properties: Map<String, ExposedPersistentProperty> = persistentEntity.associateBy { it.name }
     private val declaredIdProperty = persistentEntity.idProperty?.name
 
-    @Suppress("UNCHECKED_CAST")
-    private val columnsByProperty: Map<String, Column<Any?>> = table::class.memberProperties
-        .filter { it.returnType.isSubtypeOf(Column::class.starProjectedType) }
-        .mapNotNull { tableProperty ->
-            tableProperty.isAccessible = true
-            val column = tableProperty.getter.call(table) as Column<Any?>
-            val propertyName = when {
-                column == table.id -> declaredIdProperty ?: tableProperty.name.takeIf { it in properties }
-                else -> tableProperty.name.takeIf { it in properties }
+    /** The to-many relations by property name. */
+    val relations: Map<String, ToManyRelation> = properties.keys
+        .mapNotNull { property -> mappings.relationFor(table, domainType.java, property)?.let { property to it } }
+        .toMap()
+
+    private val columnsByProperty: Map<String, Column<Any?>> = properties.keys
+        .filter { it !in relations }
+        .mapNotNull { property ->
+            val column = when {
+                property == declaredIdProperty -> idColumn()
+                declaredIdProperty != null && property == "id" -> null
+                else -> mappings.columnFor(table, domainType.java, property)
             }
-            propertyName?.let { it to column }
+            column?.let { property to it }
         }
         .toMap()
 
@@ -85,6 +88,9 @@ internal class EntityMetadata<T : Any, ID : Any>(
     }
 
     fun propertyType(property: String): KType? = propertyTypes[property]
+
+    @Suppress("UNCHECKED_CAST")
+    private fun idColumn(): Column<Any?> = table.id as Column<Any?>
 
     /** Reads [property] from [entity] through the mapping context, also if the property isn't public (e.g. the id of a `Persistable`). */
     fun valueOf(entity: T, property: String): Any? = persistentEntity.getPropertyAccessor(entity).getProperty(properties.getValue(property))

@@ -1,13 +1,8 @@
 package org.jetbrains.exposed.v1.spring.data4
 
-import org.jetbrains.exposed.v1.core.SqlLogger
-import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
-import org.jetbrains.exposed.v1.core.statements.Statement
-import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
-import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappingContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -51,7 +46,7 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
             val saved = explicitIdItemRepository.save(ExplicitIdItem(name = "item"))
 
             assertNotNull(saved.key)
-            assertEquals(saved, explicitIdItemRepository.findByIdOrNull(saved.key!!))
+            assertEquals(saved, explicitIdItemRepository.findByIdOrNull(saved.key))
         } finally {
             SchemaUtils.drop(Items)
         }
@@ -304,23 +299,6 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
         seed()
         assertThrows<Exception> { repository.findAll(Sort.by("doesNotExist")) }
         assertThrows<Exception> { repository.findAll(PageRequest.of(0, 2, Sort.by("doesNotExist"))) }
-    }
-
-    /**
-     * Runs [block] and returns the statement of every execution in the current (test) transaction.
-     * A batch statement appears once per batched row, as the same instance.
-     */
-    private fun captureStatements(block: () -> Unit): List<Statement<*>> {
-        val statements = mutableListOf<Statement<*>>()
-        TransactionManager.current().addLogger(
-            object : SqlLogger {
-                override fun log(context: StatementContext, transaction: Transaction) {
-                    statements += context.statement
-                }
-            }
-        )
-        block()
-        return statements
     }
 
     @Autowired

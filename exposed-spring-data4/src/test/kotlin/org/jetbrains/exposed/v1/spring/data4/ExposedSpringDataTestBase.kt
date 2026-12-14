@@ -5,6 +5,7 @@ import org.h2.jdbcx.JdbcDataSource
 import org.jetbrains.exposed.v1.core.SqlLogger
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
+import org.jetbrains.exposed.v1.core.statements.Statement
 import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.javatime.timestamp
@@ -21,6 +22,7 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.EnableTransactionManagement
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
+import java.sql.SQLException
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
@@ -68,13 +70,48 @@ abstract class ExposedSpringDataTestBase {
     /** Names in result order, for results with a defined order. */
     protected fun Iterable<Customer>.orderedNames() = map { it.name }
 
+    protected fun String.normalizeSql(): String = SQL_TOKENIZER.replace(this) { match ->
+        val token = match.value
+        if (token.startsWith('"') || token.startsWith('\'')) token else token.uppercase()
+    }
+
     /** Runs [block] and returns the SQL of every SELECT it executed in the current (test) transaction. */
-    protected fun captureSelects(block: () -> Unit): List<String> {
+    protected fun captureSelects(block: () -> Unit): List<String> = captureStatements(StatementType.SELECT, block)
+
+    /** Runs [block] and returns the SQL of every DELETE it executed in the current (test) transaction. */
+    protected fun captureDeletes(block: () -> Unit): List<String> = captureStatements(StatementType.DELETE, block)
+
+    /** Runs [block] and returns the SQL of every statement it executed in the current (test) transaction. */
+    protected fun captureSql(block: () -> Unit): List<String> = captureStatements(null, block)
+
+    private fun captureStatements(type: StatementType?, block: () -> Unit): List<String> {
         val statements = mutableListOf<String>()
+        var capturing = true
         TransactionManager.current().addLogger(
             object : SqlLogger {
                 override fun log(context: StatementContext, transaction: Transaction) {
-                    if (context.statement.type == StatementType.SELECT) statements += context.sql(transaction)
+                    if (capturing && (type == null || context.statement.type == type)) statements += context.sql(transaction)
+                }
+            }
+        )
+        try {
+            block()
+        } finally {
+            capturing = false
+        }
+        return statements
+    }
+
+    /**
+     * Runs [block] and returns the statement of every execution in the current (test) transaction.
+     * A batch statement appears once per batched row, as the same instance.
+     */
+    protected fun captureStatements(block: () -> Unit): List<Statement<*>> {
+        val statements = mutableListOf<Statement<*>>()
+        TransactionManager.current().addLogger(
+            object : SqlLogger {
+                override fun log(context: StatementContext, transaction: Transaction) {
+                    statements += context.statement
                 }
             }
         )
@@ -99,6 +136,8 @@ abstract class ExposedSpringDataTestBase {
     }
 }
 
+private val SQL_TOKENIZER = Regex("\"(?:\"\"|[^\"])*\"|'(?:''|[^'])*'|[^\"']+")
+
 @Configuration
 @EnableExposedRepositories
 @EnableTransactionManagement
@@ -110,6 +149,10 @@ open class SpringDataExposedTestConfiguration {
     open fun transactionManager(dataSource: DataSource): PlatformTransactionManager =
         SpringTransactionManager(dataSource)
 }
+
+/** Whether a database rejected a statement because of a constraint: an SQL state of class 23 in [exception] or its causes. */
+internal fun isIntegrityConstraintViolation(exception: Throwable): Boolean =
+    generateSequence(exception) { it.cause }.any { it is SQLException && it.sqlState?.startsWith("23") == true }
 
 internal fun exposedTestDataSource(): DataSource {
     val dialect = System.getProperty("exposed.test.dialects", "H2_V2").uppercase()

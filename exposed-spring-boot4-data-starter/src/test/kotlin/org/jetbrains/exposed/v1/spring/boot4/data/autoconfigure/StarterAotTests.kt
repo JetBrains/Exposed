@@ -100,6 +100,7 @@ class StarterAotTests {
 
         assertTrue("ExposedRepositoryFactoryBean" in generatedCode, "generated repository bean definitions")
         assertTrue("exposedMappingContext" in generatedCode, "generated mapping context bean definition")
+        assertTrue("\"${CustomersTable::class.java.name}\"" in generatedCode, "generated list of the table objects in the auto-configuration packages")
         assertTrue(context.containsBean("exposedMappingContext"))
         assertTrue(context.getBeanNamesForType(ConfigurationClassPostProcessor::class.java).isEmpty())
         assertTrue(aotModeDuringRefresh, "AOT mode enabled while the generated context was refreshed")
