@@ -26,6 +26,7 @@ internal class ExposedRepositoryFactoryBean<T : ExposedBaseRepository<S, ID>, S 
     private var eventPublisher: ApplicationEventPublisher? = null
     private var auditing: Boolean = false
     private var transactionManagerBeanName: String = "transactionManager"
+    private var transactionManager: PlatformTransactionManager? = null
 
     override fun setTransactionManager(transactionManager: String) {
         super.setTransactionManager(transactionManager)
@@ -39,6 +40,7 @@ internal class ExposedRepositoryFactoryBean<T : ExposedBaseRepository<S, ID>, S 
             "Transaction manager '$transactionManagerBeanName' must be an Exposed SpringTransactionManager, but was " +
                 transactionManager::class.qualifiedName
         }
+        this.transactionManager = transactionManager
         mappingContext = beanFactory.getBeanProvider<ExposedMappingContext>().ifAvailable
         tables = beanFactory.getBeanProvider<ExposedTableRegistry>().ifAvailable ?: ExposedTableRegistry.EMPTY
         entityCallbacks = EntityCallbacks.create(beanFactory)
@@ -56,5 +58,6 @@ internal class ExposedRepositoryFactoryBean<T : ExposedBaseRepository<S, ID>, S 
         entityCallbacks = entityCallbacks,
         eventPublisher = eventPublisher,
         auditing = auditing,
+        transactionManager = transactionManager,
     )
 }

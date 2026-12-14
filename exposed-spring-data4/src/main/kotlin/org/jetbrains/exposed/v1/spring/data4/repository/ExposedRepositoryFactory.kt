@@ -7,6 +7,7 @@ import org.jetbrains.exposed.v1.spring.data4.event.EntityLifecycle
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappingContext
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappings
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedTableRegistry
+import org.jetbrains.exposed.v1.spring.data4.query.DerivedDeleteTransactionAttributeSource
 import org.jetbrains.exposed.v1.spring.data4.query.ExposedQueryLookupStrategy
 import org.jetbrains.exposed.v1.spring.data4.query.QueryContextInterceptor
 import org.springframework.context.ApplicationEventPublisher
@@ -18,12 +19,16 @@ import org.springframework.data.repository.core.support.PersistentEntityInformat
 import org.springframework.data.repository.core.support.RepositoryFactorySupport
 import org.springframework.data.repository.query.QueryLookupStrategy
 import org.springframework.data.repository.query.ValueExpressionDelegate
+import org.springframework.transaction.TransactionManager
+import org.springframework.transaction.interceptor.TransactionAttributeSourceAdvisor
+import org.springframework.transaction.interceptor.TransactionInterceptor
 import java.util.*
 
 /**
  * Creates Exposed repositories. Their entity callbacks come from [entityCallbacks], their lifecycle events are published
  * through [eventPublisher]; with [auditing], updates keep the stored `@CreatedDate` / `@CreatedBy` values.
  * The to-many relations of their entities are looked up among the [tables].
+ * With a [transactionManager], derived delete methods run in a read-write transaction, see [DerivedDeleteTransactionAttributeSource].
  */
 internal class ExposedRepositoryFactory(
     private val mappingContext: ExposedMappingContext = ExposedMappingContext(),
@@ -31,6 +36,7 @@ internal class ExposedRepositoryFactory(
     private val entityCallbacks: EntityCallbacks? = null,
     private val eventPublisher: ApplicationEventPublisher? = null,
     private val auditing: Boolean = false,
+    private val transactionManager: TransactionManager? = null,
 ) : RepositoryFactorySupport() {
     // created on first use, the projection factory of RepositoryFactorySupport is configured after construction
     private val mappings by lazy {
@@ -47,6 +53,12 @@ internal class ExposedRepositoryFactory(
         addRepositoryProxyPostProcessor { proxyFactory, information ->
             if (information.repositoryInterface.methods.any { it.isDefault }) {
                 proxyFactory.addAdvice(QueryContextInterceptor(projectionResolverFor(information)))
+            }
+        }
+        if (transactionManager != null) {
+            addRepositoryProxyPostProcessor { proxyFactory, information ->
+                val interceptor = TransactionInterceptor(transactionManager, DerivedDeleteTransactionAttributeSource(information))
+                proxyFactory.addAdvisor(TransactionAttributeSourceAdvisor(interceptor))
             }
         }
     }
