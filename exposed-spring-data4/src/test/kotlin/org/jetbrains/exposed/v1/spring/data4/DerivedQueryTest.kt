@@ -18,6 +18,7 @@ import org.springframework.data.domain.Sort
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.util.*
+import java.util.regex.Pattern
 import java.util.stream.Stream
 
 /**
@@ -245,6 +246,19 @@ open class DerivedQueryTest : ExposedSpringDataTestBase() {
         assertEquals(listOf("Ann", "Bob"), repository.findByEmailMatches("^[a-b].*@x\\.io$").names())
         assertEquals(listOf("Ann", "Bob"), repository.findByEmailRegex("^[a-b].*@x\\.io$").names())
         assertEquals(listOf("Ann", "Bob"), repository.findByEmailMatchesRegex("^[a-b].*@x\\.io$").names())
+    }
+
+    @Test
+    fun testRegexAcceptsPatternParameters() {
+        seed()
+        assertEquals(listOf("Ann", "Bob"), repository.findByEmailMatches(Pattern.compile("^[a-b].*@x\\.io$")).names())
+    }
+
+    @Test
+    fun testRegexRejectsNullWithClearError() {
+        seed()
+        val exception = assertThrows<IllegalArgumentException> { repository.findByEmailMatchesRegex(null) }
+        assertEquals("REGEX query parameter must not be null", exception.message)
     }
 
 
@@ -622,8 +636,10 @@ interface QueryCustomerRepository : ExposedCrudRepository<Customer, Long> {
 
     // REGEX
     fun findByEmailMatches(regex: String): List<Customer>
+    fun findByEmailMatches(regex: Pattern): List<Customer>
     fun findByEmailRegex(regex: String): List<Customer>
     fun findByEmailMatchesRegex(regex: String): List<Customer>
+    fun findByEmailMatchesRegex(regex: Pattern?): List<Customer>
 
     // TRUE / FALSE
     fun findByActiveTrue(): List<Customer>

@@ -13,6 +13,7 @@ import org.springframework.data.repository.query.parser.Part
 import org.springframework.data.repository.query.parser.Part.Type.*
 import org.springframework.data.repository.query.parser.PartTree
 import java.lang.reflect.Array as ReflectArray
+import java.util.regex.Pattern
 
 internal class ExposedQueryCreator(
     tree: PartTree,
@@ -128,6 +129,16 @@ internal class ExposedQueryCreator(
             }
         }
 
+        fun nextRegex(): Pair<Expression<String>, Boolean> = when (val value = values.next()) {
+            is String -> stringParam(value) to !ignoreCase
+            is Pattern -> stringParam(value.pattern()) to
+                (!ignoreCase && (value.flags() and Pattern.CASE_INSENSITIVE) == 0)
+            null -> throw IllegalArgumentException("REGEX query parameter must not be null")
+            else -> throw IllegalArgumentException(
+                "REGEX query parameter must be a String or Pattern, but was ${value::class.qualifiedName}"
+            )
+        }
+
 
         val stringExpr = expr as Expression<String?>
         return when (part.type) {
@@ -148,7 +159,7 @@ internal class ExposedQueryCreator(
             NOT_CONTAINING -> stringExpr notLike containing(nextString())
             IN -> expr inList nextCollection()
             NOT_IN -> expr notInList nextCollection()
-            REGEX -> stringExpr.regexp(stringParam(values.next() as String), caseSensitive = !ignoreCase)
+            REGEX -> nextRegex().let { (pattern, caseSensitive) -> stringExpr.regexp(pattern, caseSensitive) }
             TRUE -> column eq true
             FALSE -> column eq false
             else -> error("${part.type} is not supported")
