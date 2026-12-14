@@ -150,7 +150,6 @@ open class DerivedQueryPagingTest : ExposedSpringDataTestBase() {
         assertEquals(2L, unpaged.totalElements)
     }
 
-
     @Test
     fun testPageableSortByUnknownPropertyFails() {
         seed()

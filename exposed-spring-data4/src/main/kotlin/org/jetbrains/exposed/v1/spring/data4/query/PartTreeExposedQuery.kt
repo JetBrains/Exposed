@@ -10,7 +10,6 @@ import org.jetbrains.exposed.v1.spring.data4.mapping.RowConverter
 import org.jetbrains.exposed.v1.spring.data4.mapping.nullsSortHigh
 import org.jetbrains.exposed.v1.spring.data4.mapping.sortExpression
 import org.jetbrains.exposed.v1.spring.data4.mapping.sortValue
-import org.jetbrains.exposed.v1.spring.data4.mapping.toDbValue
 import org.jetbrains.exposed.v1.spring.data4.mapping.unwrapEntityId
 import org.jetbrains.exposed.v1.spring.data4.query.ExposedQueryCreator.Companion.isStringColumn
 import org.jetbrains.exposed.v1.spring.data4.repository.IN_LIST_CHUNK_SIZE

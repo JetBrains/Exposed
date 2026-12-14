@@ -1,5 +1,7 @@
 package org.jetbrains.exposed.v1.spring.data4
 
+import org.h2.engine.Mode
+import org.h2.jdbcx.JdbcDataSource
 import org.jetbrains.exposed.v1.core.SqlLogger
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
@@ -9,8 +11,6 @@ import org.jetbrains.exposed.v1.javatime.timestamp
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.spring7.transaction.SpringTransactionManager
-import org.h2.engine.Mode
-import org.h2.jdbcx.JdbcDataSource
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.springframework.beans.factory.annotation.Autowired
@@ -23,9 +23,9 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 import java.util.UUID
+import javax.sql.DataSource
 import kotlin.reflect.KMutableProperty1
 import kotlin.reflect.full.declaredMemberProperties
-import javax.sql.DataSource
 
 /**
  * Base class for the Spring Data tests.

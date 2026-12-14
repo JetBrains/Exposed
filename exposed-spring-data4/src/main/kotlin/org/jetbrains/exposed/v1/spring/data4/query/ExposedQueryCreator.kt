@@ -12,8 +12,8 @@ import org.springframework.data.repository.query.parser.AbstractQueryCreator
 import org.springframework.data.repository.query.parser.Part
 import org.springframework.data.repository.query.parser.Part.Type.*
 import org.springframework.data.repository.query.parser.PartTree
-import java.lang.reflect.Array as ReflectArray
 import java.util.regex.Pattern
+import java.lang.reflect.Array as ReflectArray
 
 internal class ExposedQueryCreator(
     tree: PartTree,
@@ -138,7 +138,6 @@ internal class ExposedQueryCreator(
                 "REGEX query parameter must be a String or Pattern, but was ${value::class.qualifiedName}"
             )
         }
-
 
         val stringExpr = expr as Expression<String?>
         return when (part.type) {

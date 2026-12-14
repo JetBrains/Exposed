@@ -33,7 +33,6 @@ class ExposedRepositoriesConfigurationTests {
         assertEquals(saved, repository.findByIdOrNull(saved.id!!))
     }
 
-
     @Configuration
     @EnableTransactionManagement
     @EnableExposedRepositories(
@@ -55,7 +54,6 @@ class ExposedRepositoriesConfigurationTests {
         open fun customTransactionManager(dataSource: DataSource): PlatformTransactionManager =
             SpringTransactionManager(dataSource)
     }
-
 
     @ExposedRepository(table = Customers::class)
     interface CustomTransactionManagerRepository : ExposedCrudRepository<Customer, Long>

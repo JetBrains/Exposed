@@ -183,10 +183,13 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         return rows.map { SavedRow(it[table.id].value, it) }
     }
 
-    private fun requiresReadBack(entity: T, isNew: Boolean, savedRow: SavedRow<ID>): Boolean =
-        (isNew && entity is Persistable<*>) ||
-            (databaseGeneratedColumns.isNotEmpty() &&
-                (savedRow.returnedValues == null || !currentDialect.supportsGeneratedKeysRetrieval || currentDialect.supportsOnlyIdentifiersInGeneratedKeys))
+    private fun requiresReadBack(entity: T, isNew: Boolean, savedRow: SavedRow<ID>): Boolean {
+        if (isNew && entity is Persistable<*>) return true
+        if (databaseGeneratedColumns.isEmpty()) return false
+        return savedRow.returnedValues == null ||
+            !currentDialect.supportsGeneratedKeysRetrieval ||
+            currentDialect.supportsOnlyIdentifiersInGeneratedKeys
+    }
 
     private fun persistedEntity(entity: T, savedRow: SavedRow<ID>, isNew: Boolean): T {
         var result = metadata.withValue(entity, metadata.idProperty, savedRow.id)
@@ -262,5 +265,4 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
     private data class SavedRow<ID : Any>(val id: ID, val returnedValues: ResultRow?)
 
     private fun Query.toEntities(): List<T> = map(entityConverter::convert)
-
 }

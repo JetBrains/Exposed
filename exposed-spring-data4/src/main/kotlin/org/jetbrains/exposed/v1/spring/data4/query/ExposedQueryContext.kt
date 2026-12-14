@@ -1,7 +1,7 @@
 package org.jetbrains.exposed.v1.spring.data4.query
 
-import org.jetbrains.exposed.v1.spring.data4.mapping.ProjectionResolver
 import org.jetbrains.exposed.v1.spring.data4.ExposedBaseRepository
+import org.jetbrains.exposed.v1.spring.data4.mapping.ProjectionResolver
 import java.lang.reflect.Method
 
 /** The repository call a `query { }` block runs in. */
