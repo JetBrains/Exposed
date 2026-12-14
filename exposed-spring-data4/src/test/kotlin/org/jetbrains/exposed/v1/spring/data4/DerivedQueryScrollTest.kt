@@ -303,13 +303,21 @@ open class DerivedQueryScrollTest : ExposedSpringDataTestBase() {
     @Test
     fun testDistinctKeysetScrollIsRejectedButOffsetScrollRemainsSupported() {
         seed()
+        repository.save(Customer(name = "Ann", email = "ann2@x.io", age = 25))
         val offset = repository.findDistinctFirst2ByAgeGreaterThanOrderByAgeAsc(0, ScrollPosition.offset())
-        assertEquals(listOf("Ann", "Bob"), offset.content.orderedNames())
+        assertEquals(listOf("Ann", "Ann"), offset.content.orderedNames())
 
         val exception = assertThrows<UnsupportedOperationException> {
             repository.findDistinctFirst2ByAgeGreaterThanOrderByAgeAsc(0, ScrollPosition.keyset())
         }
         assertEquals("DISTINCT queries cannot use keyset scrolling", exception.message)
+
+        val projectionOffset = repository.findDistinctFirst2NamesByAgeGreaterThanOrderByNameAsc(0, ScrollPosition.offset())
+        assertEquals(listOf("Ann", "Bob"), projectionOffset.content.map { it.name })
+        val projectionException = assertThrows<UnsupportedOperationException> {
+            repository.findDistinctFirst2NamesByAgeGreaterThanOrderByNameAsc(0, ScrollPosition.keyset())
+        }
+        assertEquals("DISTINCT queries cannot use keyset scrolling", projectionException.message)
     }
 
     // ---- Invalid signatures (rejected when the repository is created) ----
@@ -341,6 +349,7 @@ open class DerivedQueryScrollTest : ExposedSpringDataTestBase() {
 interface ScrollCustomerRepository : ExposedCrudRepository<Customer, Long> {
     fun findFirst2ByAgeGreaterThanOrderByAgeAsc(age: Int, position: ScrollPosition): Window<Customer>
     fun findDistinctFirst2ByAgeGreaterThanOrderByAgeAsc(age: Int, position: ScrollPosition): Window<Customer>
+    fun findDistinctFirst2NamesByAgeGreaterThanOrderByNameAsc(age: Int, position: ScrollPosition): Window<CustomerName>
     fun findFirst2ByAgeGreaterThanOrderByAgeDesc(age: Int, position: ScrollPosition): Window<Customer>
     fun findFirstByAgeGreaterThanOrderByActiveAsc(age: Int, position: ScrollPosition): Window<Customer>
     fun findFirstByActiveTrueOrderByAgeAsc(position: ScrollPosition): Window<Customer>
