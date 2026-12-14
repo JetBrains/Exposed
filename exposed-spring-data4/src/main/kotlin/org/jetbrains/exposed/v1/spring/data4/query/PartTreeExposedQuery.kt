@@ -115,7 +115,10 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
         val limit = maxResults(accessor)
         return when (val position = accessor.scrollPosition ?: ScrollPosition.offset()) {
             is OffsetScrollPosition -> offsetScroll(accessor, converter, position, limit)
-            is KeysetScrollPosition -> keysetScroll(accessor, converter, position, limit)
+            is KeysetScrollPosition -> {
+                if (tree.isDistinct) throw UnsupportedOperationException("DISTINCT queries cannot use keyset scrolling")
+                keysetScroll(accessor, converter, position, limit)
+            }
             else -> throw UnsupportedOperationException("Unsupported scroll position ${position::class.qualifiedName}")
         }
     }

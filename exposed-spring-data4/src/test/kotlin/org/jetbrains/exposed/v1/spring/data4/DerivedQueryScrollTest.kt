@@ -280,6 +280,18 @@ open class DerivedQueryScrollTest : ExposedSpringDataTestBase() {
         assertFalse(window.hasNext())
     }
 
+    @Test
+    fun testDistinctKeysetScrollIsRejectedButOffsetScrollRemainsSupported() {
+        seed()
+        val offset = repository.findDistinctFirst2ByAgeGreaterThanOrderByAgeAsc(0, ScrollPosition.offset())
+        assertEquals(listOf("Ann", "Bob"), offset.content.orderedNames())
+
+        val exception = assertThrows<UnsupportedOperationException> {
+            repository.findDistinctFirst2ByAgeGreaterThanOrderByAgeAsc(0, ScrollPosition.keyset())
+        }
+        assertEquals("DISTINCT queries cannot use keyset scrolling", exception.message)
+    }
+
     // ---- Invalid signatures (rejected when the repository is created) ----
 
     @Test
@@ -308,6 +320,7 @@ open class DerivedQueryScrollTest : ExposedSpringDataTestBase() {
 @ExposedRepository(table = Customers::class)
 interface ScrollCustomerRepository : ExposedCrudRepository<Customer, Long> {
     fun findFirst2ByAgeGreaterThanOrderByAgeAsc(age: Int, position: ScrollPosition): Window<Customer>
+    fun findDistinctFirst2ByAgeGreaterThanOrderByAgeAsc(age: Int, position: ScrollPosition): Window<Customer>
     fun findFirst2ByAgeGreaterThanOrderByAgeDesc(age: Int, position: ScrollPosition): Window<Customer>
     fun findFirstByAgeGreaterThanOrderByActiveAsc(age: Int, position: ScrollPosition): Window<Customer>
     fun findFirstByActiveTrueOrderByAgeAsc(position: ScrollPosition): Window<Customer>
