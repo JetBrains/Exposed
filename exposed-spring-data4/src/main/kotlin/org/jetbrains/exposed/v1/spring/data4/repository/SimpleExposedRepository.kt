@@ -48,7 +48,8 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
     /**
      * New entities are inserted with one batch insert per shape (with or without an assigned id), existing ones are updated
      * one by one (each update needs its own row count for the checks). Returned statement values are used to build the result;
-     * rows are read back only when the table has database-generated columns the driver doesn't return.
+     * rows are read back only when the table has database-generated columns the driver doesn't return or a new
+     * [Persistable] entity's transient newness state must be reset.
      *
      * The `BeforeConvert` and `BeforeSave` callbacks run for each entity before any statement, the `AfterSave` callbacks
      * for each saved row after all statements, both in the order of [entities].
@@ -74,8 +75,8 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
             val row = checkNotNull(savedRow)
             resultById[row.id] = persistedEntity(toSave[index], row, isNew[index])
         }
-        val readBackIds = savedRows.mapNotNull { savedRow ->
-            savedRow?.takeIf(::requiresReadBack)?.id
+        val readBackIds = savedRows.mapIndexedNotNull { index, savedRow ->
+            savedRow?.takeIf { requiresReadBack(toSave[index], isNew[index], it) }?.id
         }.distinct()
         val readBackRows = if (readBackIds.isEmpty()) emptyMap() else findRowsWithoutAfterConvert(readBackIds)
         return savedRows.map { savedRow ->
@@ -91,7 +92,7 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         val toSave = prepareSave(entity)
         val savedRow = if (isNew) insertRow(toSave) else SavedRow(updateRow(toSave), null)
         val savedEntity = persistedEntity(toSave, savedRow, isNew)
-        val result = if (requiresReadBack(savedRow)) {
+        val result = if (requiresReadBack(toSave, isNew, savedRow)) {
             findRowWithoutAfterConvert(savedRow.id)
                 ?: error("Saved row with id ${savedRow.id} not found in table ${table.tableName}")
         } else {
@@ -182,8 +183,10 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         return rows.map { SavedRow(it[table.id].value, it) }
     }
 
-    private fun requiresReadBack(savedRow: SavedRow<ID>): Boolean = databaseGeneratedColumns.isNotEmpty() &&
-        (savedRow.returnedValues == null || !currentDialect.supportsGeneratedKeysRetrieval || currentDialect.supportsOnlyIdentifiersInGeneratedKeys)
+    private fun requiresReadBack(entity: T, isNew: Boolean, savedRow: SavedRow<ID>): Boolean =
+        (isNew && entity is Persistable<*>) ||
+            (databaseGeneratedColumns.isNotEmpty() &&
+                (savedRow.returnedValues == null || !currentDialect.supportsGeneratedKeysRetrieval || currentDialect.supportsOnlyIdentifiersInGeneratedKeys))
 
     private fun persistedEntity(entity: T, savedRow: SavedRow<ID>, isNew: Boolean): T {
         var result = metadata.withValue(entity, metadata.idProperty, savedRow.id)

@@ -180,13 +180,13 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
-    fun testSaveAllInsertsNewEntitiesInOneBatchAndReadsThemBackInOneQuery() {
+    fun testSaveAllInsertsNewEntitiesInOneBatchWithoutReadingThemBack() {
         val statements = captureStatements { seed() }
         // the logger is called once per batched row, so statements are told apart by instance
         val inserts = statements.filter { it.type == StatementType.INSERT }
         assertEquals(4, inserts.size)
         assertEquals(1, inserts.distinct().size) { "Expected one batch insert, got $inserts" }
-        assertEquals(1, statements.count { it.type == StatementType.SELECT }) { "Expected one select, got $statements" }
+        assertEquals(0, statements.count { it.type == StatementType.SELECT }) { "Expected no selects, got $statements" }
     }
 
     @Test
