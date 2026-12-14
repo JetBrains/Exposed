@@ -14,7 +14,8 @@ import kotlin.reflect.KClass
  * - No relation is found, for example because [table] isn't in a scanned package.
  * - You need a different relation than the inferred one.
  *
- * An annotated property always uses the annotation, and inference is skipped.
+ * An annotated property always uses the annotation, and inference is skipped. The repository logs each inferred relation
+ * at debug level.
  *
  * `Transfers` has two foreign keys to `Accounts`, so the relation is ambiguous and needs [property]:
  *

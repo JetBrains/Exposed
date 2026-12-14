@@ -44,7 +44,9 @@ internal class OwnedRelation(
     override val parentKey: Column<Any?>,
     override val table: Table,
     override val foreignKey: Column<Any?>,
-) : ToManyRelation()
+) : ToManyRelation() {
+    override fun toString(): String = "${kotlinName(foreignKey)} (one-to-many)"
+}
 
 /** Many-to-many: [table] is a join table, the elements are the rows referenced by its column [targetKey] (through [referee]). */
 internal class JoinRelation(
@@ -53,7 +55,9 @@ internal class JoinRelation(
     override val foreignKey: Column<Any?>,
     val targetKey: Column<Any?>,
     val referee: Column<Any?>,
-) : ToManyRelation()
+) : ToManyRelation() {
+    override fun toString(): String = "${kotlinName(foreignKey)} with target ${kotlinName(targetKey)} (many-to-many to ${referee.table.tableName})"
+}
 
 /**
  * Resolves the relation of [annotation] on [property] of a type mapped to [owner]. [where] describes the property for error messages.
@@ -130,11 +134,7 @@ internal fun inferRelation(owner: Table, property: String, element: Class<*>, re
 private class Candidate(val foreignKey: ForeignKeyConstraint, val target: ForeignKeyConstraint?) {
     val table: Table get() = foreignKey.childColumn.table
 
-    override fun toString(): String = if (target == null) {
-        "${kotlinName(foreignKey.childColumn)} (one-to-many)"
-    } else {
-        "${kotlinName(foreignKey.childColumn)} with target ${kotlinName(target.childColumn)} (many-to-many to ${target.parentColumn.table.tableName})"
-    }
+    override fun toString(): String = toRelation().toString()
 
     @Suppress("UNCHECKED_CAST")
     fun toRelation(): ToManyRelation {

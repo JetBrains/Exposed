@@ -1,5 +1,9 @@
 package org.jetbrains.exposed.v1.spring.data4
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import org.jetbrains.exposed.v1.core.ReferenceOption
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
@@ -26,6 +30,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.data.annotation.CreatedDate
 import org.springframework.data.annotation.Transient
@@ -629,6 +634,33 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
         assertNull(mappings.relationFor(Shops, Shop::class.java, "name"))
         assertNull(mappings.relationFor(Shops, ShopWithAliases::class.java, "aliases"))
         assertNull(mappings.relationFor(ShopsWithOrderColumn, Shop::class.java, "orders"))
+    }
+
+    @Test
+    fun testInferredRelationIsLoggedOnce() {
+        val logger = LoggerFactory.getLogger(ExposedMappings::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val level = logger.level
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            val mappings = ExposedMappings(tables = ExposedTableRegistry(listOf(ShopOrders, ShopOrderItems, ShopOrderTags, Transfers)))
+            repeat(2) { mappings.relationFor(Shops, Shop::class.java, "orders") }
+            mappings.relationFor(ShopOrders, ShopOrder::class.java, "tags")
+            // the relation of an annotated property is not inferred
+            mappings.relationFor(Accounts, AnnotatedAccount::class.java, "outgoing")
+
+            assertEquals(
+                listOf(
+                    "Inferred the relation of Shop.orders: ShopOrders.shop (one-to-many)",
+                    "Inferred the relation of ShopOrder.tags: ShopOrderTags.order with target ShopOrderTags.tag (many-to-many to tags)",
+                ),
+                appender.list.map { it.formattedMessage },
+            )
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = level
+        }
     }
 
     private fun creationFailure(repositoryInterface: Class<*>, vararg tables: Table): List<String> {

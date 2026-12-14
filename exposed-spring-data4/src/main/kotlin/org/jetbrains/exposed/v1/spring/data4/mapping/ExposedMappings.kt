@@ -4,6 +4,7 @@ import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
 import org.jetbrains.exposed.v1.spring.data4.event.EntityLifecycle
+import org.slf4j.LoggerFactory
 import org.springframework.data.projection.ProjectionFactory
 import org.springframework.data.projection.SpelAwareProxyProjectionFactory
 import java.util.*
@@ -133,6 +134,11 @@ internal class ExposedMappings(
         val propertyType = runCatching { type.kotlin.memberProperties.firstOrNull { it.name == property }?.returnType }.getOrNull() ?: return null
         val element = toManyElement(propertyType) ?: return null
         if (columnFor(owner, type, property) != null) return null
-        return inferRelation(owner, property, element, tables, where)
+        // an inferred relation can change when a property or a table changes, so the log shows what was chosen
+        return inferRelation(owner, property, element, tables, where)?.also { logger.debug("Inferred the relation of {}: {}", where, it) }
+    }
+
+    private companion object {
+        private val logger = LoggerFactory.getLogger(ExposedMappings::class.java)
     }
 }
