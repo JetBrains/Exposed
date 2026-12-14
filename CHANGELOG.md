@@ -1,3 +1,14 @@
+# 1.6.2
+
+Bug fixes:
+* fix: EXPOSED-1146 Account for full PKCS5 padding block in Blowfish and Triple DES maxColLength by @bogwalk in https://github.com/JetBrains/Exposed/pull/3048
+  * Before this fix, `maxColLength` under-sized Blowfish and Triple DES ciphertext when the plaintext length in bytes was
+    a multiple of 8. Writing such a value to a column sized with `maxColLength` was rejected by most databases. Some databases
+    with permissive settings (e.g. MySQL/MariaDB non-strict mode, SQL Server with ANSI_WARNINGS OFF) may have instead truncated
+    the value silently, leading to the row not being able to be decrypted anyway.
+  * After this fix, any newly created tables with columns sized by `maxColLength` get the correct size. Existing columns
+    keep their smaller size and must be widened manually to fully avoid this bug.
+
 # 1.6.1
 
 Bug fixes:
