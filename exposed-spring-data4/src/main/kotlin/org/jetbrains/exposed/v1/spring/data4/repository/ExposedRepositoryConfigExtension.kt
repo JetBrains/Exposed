@@ -1,7 +1,7 @@
 package org.jetbrains.exposed.v1.spring.data4.repository
 
-import org.jetbrains.exposed.v1.spring.data4.aot.ExposedRepositoryRegistrationAotProcessor
 import org.jetbrains.exposed.v1.spring.data4.ExposedCrudRepository
+import org.jetbrains.exposed.v1.spring.data4.aot.ExposedRepositoryRegistrationAotProcessor
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappingContext
 import org.springframework.beans.factory.aot.BeanRegistrationAotProcessor
 import org.springframework.beans.factory.support.BeanDefinitionBuilder
