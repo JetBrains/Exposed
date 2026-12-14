@@ -2,9 +2,11 @@ package org.jetbrains.exposed.v1.spring.data4
 
 import org.jetbrains.exposed.v1.core.SqlLogger
 import org.jetbrains.exposed.v1.core.Transaction
+import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
 import org.jetbrains.exposed.v1.core.statements.Statement
 import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementType
+import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappingContext
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -37,6 +39,21 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
         val saved = repository.save(Customer(name = "Ann", email = "ann@x.io"))
         assertNotNull(saved.id)
         assertEquals(saved, repository.findByIdOrNull(saved.id))
+    }
+
+    @Test
+    fun testSaveRoundTripsScalarReferenceProperty() {
+        SchemaUtils.create(ScalarReferenceOrders)
+        try {
+            val customer = repository.save(Customer(name = "Ann", email = "ann@x.io"))
+            val savedOrder = scalarReferenceOrders.save(ScalarReferenceOrder(customerId = customer.id!!, product = "tea"))
+            val anotherCustomer = repository.save(Customer(name = "Bob", email = "bob@x.io"))
+            val updatedOrder = scalarReferenceOrders.save(savedOrder.copy(customerId = anotherCustomer.id!!))
+
+            assertEquals(updatedOrder, scalarReferenceOrders.findByIdOrNull(updatedOrder.id!!))
+        } finally {
+            SchemaUtils.drop(ScalarReferenceOrders)
+        }
     }
 
     @Test
@@ -214,7 +231,20 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
         block()
         return statements
     }
+
+    @Autowired
+    private lateinit var scalarReferenceOrders: ScalarReferenceOrderRepository
 }
+
+@ExposedRepository(table = ScalarReferenceOrders::class)
+interface ScalarReferenceOrderRepository : ExposedCrudRepository<ScalarReferenceOrder, Long>
+
+object ScalarReferenceOrders : LongIdTable("scalar_reference_orders") {
+    val customerId = reference("customer_id", Customers)
+    val product = varchar("product", 255)
+}
+
+data class ScalarReferenceOrder(val id: Long? = null, val customerId: Long, val product: String)
 
 /** Only the inherited base methods, no derived queries. */
 @ExposedRepository(table = Customers::class)
