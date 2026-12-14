@@ -75,6 +75,9 @@ open class EntityCallbackRepositoryTest {
     lateinit var shipments: ShipmentRepository
 
     @Autowired
+    lateinit var tickets: TicketRepository
+
+    @Autowired
     lateinit var journal: CallbackJournal
 
     @Autowired
@@ -103,13 +106,13 @@ open class EntityCallbackRepositoryTest {
 
     @BeforeEach
     fun createTables() {
-        TransactionTemplate(tm).executeWithoutResult { SchemaUtils.create(Shipments) }
+        TransactionTemplate(tm).executeWithoutResult { SchemaUtils.create(Shipments, Tickets) }
         callbacks.forEach { it.reset() }
         journal.clear()
     }
 
     @AfterEach
-    fun dropTables() = TransactionTemplate(tm).executeWithoutResult { SchemaUtils.drop(Shipments) }
+    fun dropTables() = TransactionTemplate(tm).executeWithoutResult { SchemaUtils.drop(Shipments, Tickets) }
 
     // ---- save: insert ----
 
@@ -142,6 +145,16 @@ open class EntityCallbackRepositoryTest {
         val afterSaveEntity = journal.shipmentsAt(AFTER_SAVE).single()
         assertEquals(saved, afterSaveEntity)
         assertEquals(storedIdOf("A"), afterSaveEntity.id)
+    }
+
+    @Test
+    fun testGenericAfterSaveEventIsDeliveredToTypedListener() {
+        val saved = shipments.save(Shipment(code = "A", destination = "Berlin"))
+        tickets.save(Ticket(title = "generic event type"))
+
+        val typedEvents = journal.typedAfterSaveEvents()
+        assertEquals(1, typedEvents.size)
+        assertEquals(saved, typedEvents.single().entity)
     }
 
     // ---- save: update ----
@@ -604,6 +617,9 @@ open class EntityCallbackRepositoryTest {
             Shipments.selectAll().orderBy(Shipments.code).toList()
         }
     }
+
+    @ExposedRepository(table = Tickets::class)
+    interface TicketRepository : ExposedCrudRepository<Ticket, Long>
 }
 
 private const val BEFORE_CONVERT_1 = "BeforeConvert#1"
@@ -620,7 +636,10 @@ private const val TICKET_PREFIX = "Ticket:"
 @EnableExposedRepositories(
     considerNestedRepositories = true,
     includeFilters = [
-        ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = [EntityCallbackRepositoryTest.ShipmentRepository::class])
+        ComponentScan.Filter(
+            type = FilterType.ASSIGNABLE_TYPE,
+            classes = [EntityCallbackRepositoryTest.ShipmentRepository::class, EntityCallbackRepositoryTest.TicketRepository::class]
+        )
     ],
 )
 open class EntityCallbackTestConfiguration {
@@ -674,6 +693,7 @@ open class CallbackJournal {
     data class Entry(val step: String, val entity: Any, val table: Table, val storedStatus: String?)
 
     private val recorded = CopyOnWriteArrayList<Entry>()
+    private val typedAfterSaveEvents = CopyOnWriteArrayList<AfterSaveEvent<Shipment>>()
     val entries: List<Entry> get() = recorded.toList()
 
     fun record(step: String, entity: Any, table: Table, storedStatus: String? = null) {
@@ -693,7 +713,16 @@ open class CallbackJournal {
 
     fun storedStatusesAt(step: String): List<String?> = entries.filter { it.step == step }.map { it.storedStatus }
 
-    fun clear() = recorded.clear()
+    fun recordTypedAfterSave(event: AfterSaveEvent<Shipment>) {
+        typedAfterSaveEvents += event
+    }
+
+    fun typedAfterSaveEvents(): List<AfterSaveEvent<Shipment>> = typedAfterSaveEvents.toList()
+
+    fun clear() {
+        recorded.clear()
+        typedAfterSaveEvents.clear()
+    }
 }
 
 /**
@@ -782,6 +811,11 @@ open class RecordingEntityEventListener(private val journal: CallbackJournal) {
             else -> error("Unexpected event $event")
         }
         journal.record(step, event.entity, event.table)
+    }
+
+    @EventListener
+    open fun onShipmentAfterSave(event: AfterSaveEvent<Shipment>) {
+        journal.recordTypedAfterSave(event)
     }
 }
 
