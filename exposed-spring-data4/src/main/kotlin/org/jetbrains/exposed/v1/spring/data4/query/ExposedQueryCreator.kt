@@ -79,6 +79,8 @@ internal class ExposedQueryCreator(
         }
     }
 
+    private val distinct = tree.isDistinct
+
     /** The (aliased) column of each sort property of the created query, see [SortedSource]. */
     var sortColumns: Map<String, Column<Any?>> = emptyMap()
         private set
@@ -105,9 +107,13 @@ internal class ExposedQueryCreator(
     ): Query {
         val source = SortedSource(metadata.table, paths, sortCustomizer(sort))
         sortColumns = source.columns
-        val selected = if (selectSortColumns) (columns + source.columns.values).distinct() else columns
+        val query = when {
+            distinct -> source.selectDistinct(columns)
+            selectSortColumns -> source.select((columns + source.columns.values).distinct())
+            else -> source.select(columns)
+        }
 
-        return source.select(selected).apply {
+        return query.apply {
             criteria?.let { where(it.combined()) }
         }
     }

@@ -72,7 +72,6 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
         val converter = converter(accessor)
         if (method.isScrollQuery) return scroll(accessor, converter)
         val query = ExposedQueryCreator(tree, accessor, metadata, paths, converter.columns).createQuery()
-        if (tree.isDistinct) query.withDistinct()
 
         return when {
             tree.isCountProjection -> query.count()
@@ -152,7 +151,6 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
     private fun offsetScroll(accessor: ParametersParameterAccessor, converter: RowConverter<*>, position: OffsetScrollPosition, limit: Int?): Window<Any> {
         val start = if (position.isInitial) 0L else position.offset + 1
         val query = ExposedQueryCreator(tree, accessor, metadata, paths, converter.columns).createQuery()
-        if (tree.isDistinct) query.withDistinct()
         if (start > 0) query.offset(start)
         limit?.let { query.limit(it + 1) }
         val rows = query.toList()
@@ -175,7 +173,6 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
         }
         val query = creator.createQuery()
         val columns = creator.sortColumns
-        if (tree.isDistinct) query.withDistinct()
         if (!position.isInitial) query.andWhere { keysetPredicate(effectiveSort, position, columns) }
         limit?.let { query.limit(it + 1) }
 
