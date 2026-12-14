@@ -12,11 +12,9 @@ import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isAutoInc
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
-import org.jetbrains.exposed.v1.jdbc.Query
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
-import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.springframework.dao.InvalidDataAccessApiUsageException
@@ -40,7 +38,7 @@ import kotlin.reflect.jvm.jvmErasure
  *
  * There is no delete cascade in the application. An owned row that is removed from its collection is deleted alone, and so is a
  * parent deleted by the repository. The rows that reference the deleted row follow the `onDelete` rule of their foreign key
- * (`CASCADE` deletes them, `RESTRICT` makes the delete fail).
+ * (`CASCADE` deletes them, `RESTRICT` makes the delete fail). The foreign key of an owned relation must declare that rule.
  *
  * The element type of an owned collection can't have a `@Version` property. Only the row of the entity of a repository has a version.
  * The repository writes that row on every save, so its version check covers the owned rows.
@@ -111,7 +109,20 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         val elementType = requireNotNull(propertyTypes[property.name]) { "$where has no Kotlin type" }
         val element = collectionElement(elementType, where).first
         requireNoEntityOnlyAnnotation(element, where)
+        requireDeleteRule(relation, where)
         OwnedCollection(property, relation, element, mappings.writer(relation.table, element))
+    }
+
+    /**
+     * Fails if the foreign key of [relation], the relation of the collection [where], declares no `onDelete` rule.
+     * The repository deletes only the row of [type], so the rule is what removes the rows of the relation or keeps the delete from succeeding.
+     */
+    private fun requireDeleteRule(relation: ToManyRelation, where: String) {
+        require(relation.constraint.declaresDeleteRule()) {
+            "$where: the foreign key ${kotlinName(relation.foreignKey)} has no onDelete rule. The repository deletes only the ${type.simpleName} row, " +
+                "and the rule decides what happens to the rows of ${relation.table.tableName}. " +
+                "Declare the rule, for example `onDelete = ReferenceOption.CASCADE` to delete them with the ${type.simpleName} row"
+        }
     }
 
     /** Fails if [element], the element type of the owned collection [where], has an annotation that only works on the entity of a repository. */
@@ -125,8 +136,6 @@ internal class AggregateWriter(private val table: Table, private val type: Class
             )
         }
     }
-
-    val ownsRows: Boolean get() = collections.isNotEmpty()
 
     /** The value to store for [property] with the [value]: the key for references, the value itself otherwise. */
     fun dbValue(property: String, value: Any?): Any? {
@@ -158,20 +167,6 @@ internal class AggregateWriter(private val table: Table, private val type: Class
             result = entity.getPropertyAccessor(result).apply { setProperty(collection.property, value) }.bean
         }
         return result
-    }
-
-    /** Deletes the owned rows of the parents returned by [selectParents], including nested owned rows. */
-    fun deleteOwned(selectParents: (Column<*>) -> Query) {
-        collections.forEach { collection ->
-            val relation = collection.relation
-            val parentKeys = selectParents(relation.parentKey).map { it[relation.parentKey] }.distinct()
-            parentKeys.chunked(IN_LIST_CHUNK_SIZE).forEach { chunk ->
-                collection.writer.deleteOwned { column ->
-                    relation.table.select(column).where { relation.foreignKey inList chunk }
-                }
-                relation.table.deleteWhere { relation.foreignKey inList chunk }
-            }
-        }
     }
 
     /** Makes the rows of [relation] (stored in [table]) of the parent with the key [parentKey] match [elements]. */

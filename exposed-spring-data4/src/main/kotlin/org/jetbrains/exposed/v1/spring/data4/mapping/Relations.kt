@@ -2,6 +2,7 @@ package org.jetbrains.exposed.v1.spring.data4.mapping
 
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.ForeignKeyConstraint
+import org.jetbrains.exposed.v1.core.ReferenceOption
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
@@ -25,7 +26,18 @@ internal sealed class ToManyRelation {
     abstract val parentKey: Column<Any?>
     abstract val table: Table
     abstract val foreignKey: Column<Any?>
+
+    /** The foreign key constraint of [foreignKey]. */
+    val constraint: ForeignKeyConstraint get() = table.foreignKeys.first { it.references.keys.singleOrNull() == foreignKey }
 }
+
+/**
+ * Whether the foreign key declares an `onDelete` rule. [ForeignKeyConstraint.deleteRule] doesn't show it: in a transaction,
+ * it is the default of the dialect if no rule is declared. Foreign keys are equal if their columns, rules and name are,
+ * so the foreign key is compared with one that has no `onDelete` rule, for every `onUpdate` rule.
+ */
+internal fun ForeignKeyConstraint.declaresDeleteRule(): Boolean =
+    (ReferenceOption.entries + null).none { onUpdate -> this == ForeignKeyConstraint(references, onUpdate, null, customFkName) }
 
 /** One-to-many: the rows of [table] are the elements, owned by the parent. */
 internal class OwnedRelation(
@@ -152,7 +164,7 @@ private val ForeignKeyConstraint.childColumn: Column<*> get() = references.keys.
 private val ForeignKeyConstraint.parentColumn: Column<*> get() = references.values.single()
 
 /** `Table.property`, the Kotlin names of the table object and the column, as used in [ExposedCollection]. */
-private fun kotlinName(column: Column<*>): String {
+internal fun kotlinName(column: Column<*>): String {
     val property = TableColumns.of(column.table).columns.entries.firstOrNull { it.value === column }?.key ?: column.name
     return "${column.table::class.simpleName}.$property"
 }

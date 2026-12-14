@@ -46,8 +46,13 @@ import kotlin.reflect.KClass
  * - `@CreatedDate`, `@CreatedBy`, `@LastModifiedDate` or `@LastModifiedBy`.
  *
  * Deleting the parent deletes only the parent row. The rows of [table] follow the `onDelete` rule of their foreign key:
- * `CASCADE` deletes them, `SET_NULL` sets the key to `NULL`, and `RESTRICT` makes the delete fail. Without a rule, the database default applies,
- * which rejects the delete in most databases.
+ *
+ * - `CASCADE`: the database deletes them with the parent.
+ * - `RESTRICT` or `NO_ACTION`: the delete of a parent that has rows fails.
+ * - `SET_NULL`: the rows stay, without a parent.
+ *
+ * The foreign key of an owned relation must declare the rule, for example
+ * `reference("order_id", Orders, onDelete = ReferenceOption.CASCADE)`. Repository creation fails without it.
  *
  * [property] and [targetProperty] are Kotlin property names of columns of the [table] object (for example `"order"`), not
  * database column names (`"order_id"`). If [table] has exactly one foreign key to the owning table, [property] can stay empty.

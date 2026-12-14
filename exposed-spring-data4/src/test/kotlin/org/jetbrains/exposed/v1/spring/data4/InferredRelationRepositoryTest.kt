@@ -550,6 +550,17 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testOwnedRelationWithoutOnDeleteRuleFailsAtCreation() {
+        val messages = creationFailure(FolderRepository::class.java, FolderFiles)
+        assertMentions(
+            messages,
+            "Folder.files: the foreign key FolderFiles.folder has no onDelete rule. The repository deletes only the Folder row, " +
+                "and the rule decides what happens to the rows of inferred_folder_files. " +
+                "Declare the rule, for example `onDelete = ReferenceOption.CASCADE` to delete them with the Folder row",
+        )
+    }
+
+    @Test
     fun testVersionOnOwnedElementFailsAtCreation() {
         val messages = creationFailure(VersionedLineInvoiceRepository::class.java, InvoiceLines)
         assertMentions(
@@ -608,8 +619,8 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
 
     /** Two foreign keys to [Accounts], so `Account.outgoing` is ambiguous. */
     object Transfers : LongIdTable("inferred_transfers") {
-        val from = reference("from_id", Accounts)
-        val to = reference("to_id", Accounts)
+        val from = reference("from_id", Accounts, onDelete = ReferenceOption.CASCADE)
+        val to = reference("to_id", Accounts, onDelete = ReferenceOption.CASCADE)
         val amount = integer("amount")
     }
 
@@ -720,6 +731,23 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
     interface CycleProjectionRepository : ExposedCrudRepository<EmployeeWithKey, Long> {
         fun findViewByName(name: String): List<EmployeeView>
     }
+
+    object Folders : LongIdTable("inferred_folders") {
+        val name = varchar("name", 255)
+    }
+
+    /** Declares no `onDelete` rule, so the database default applies, which rejects the delete of a folder that has files. */
+    object FolderFiles : LongIdTable("inferred_folder_files") {
+        val folder = reference("folder_id", Folders)
+        val name = varchar("name", 255)
+    }
+
+    data class FolderFile(val id: Long? = null, val name: String)
+
+    data class Folder(val id: Long? = null, val name: String, val files: List<FolderFile> = emptyList())
+
+    @ExposedRepository(table = Folders::class)
+    interface FolderRepository : ExposedCrudRepository<Folder, Long>
 
     object Invoices : LongIdTable("inferred_invoices") {
         val number = varchar("number", 255)
