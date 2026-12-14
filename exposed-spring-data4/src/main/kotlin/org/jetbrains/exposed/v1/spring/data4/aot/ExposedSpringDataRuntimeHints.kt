@@ -1,8 +1,5 @@
 package org.jetbrains.exposed.v1.spring.data4.aot
 
-import org.jetbrains.exposed.v1.spring.data4.EnableExposedRepositories
-import org.jetbrains.exposed.v1.spring.data4.ExposedRepository
-import org.jetbrains.exposed.v1.spring.data4.auditing.EnableExposedAuditing
 import org.jetbrains.exposed.v1.spring.data4.auditing.ExposedAuditingCallback
 import org.jetbrains.exposed.v1.spring.data4.event.AfterConvertCallback
 import org.jetbrains.exposed.v1.spring.data4.event.AfterDeleteCallback
@@ -52,14 +49,5 @@ internal class ExposedSpringDataRuntimeHints : RuntimeHintsRegistrar {
             BeforeDeleteCallback::class.java,
             AfterDeleteCallback::class.java,
         ).forEach { reflection.registerType(it, MemberCategory.INVOKE_DECLARED_METHODS) }
-
-        // annotations read at runtime, e.g. the table of @ExposedRepository
-        listOf(ExposedRepository::class.java, EnableExposedRepositories::class.java, EnableExposedAuditing::class.java)
-            .forEach { reflection.registerType(it, MemberCategory.INVOKE_PUBLIC_METHODS) }
-
-        // kotlin-reflect, used to read table columns, entity properties and DTO constructors
-        reflection.registerType(Metadata::class.java, MemberCategory.INVOKE_PUBLIC_METHODS)
-        hints.resources().registerPattern("kotlin/**/*.kotlin_builtins")
-        hints.resources().registerPattern("META-INF/*.kotlin_module")
     }
 }
