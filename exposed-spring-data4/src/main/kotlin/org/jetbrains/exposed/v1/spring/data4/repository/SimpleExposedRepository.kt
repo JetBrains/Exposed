@@ -2,14 +2,17 @@ package org.jetbrains.exposed.v1.spring.data4.repository
 
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.Op
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
+import org.jetbrains.exposed.v1.core.vendors.currentDialect
 import org.jetbrains.exposed.v1.jdbc.*
 import org.jetbrains.exposed.v1.spring.data4.ExposedCrudRepository
 import org.jetbrains.exposed.v1.spring.data4.mapping.ProjectionResolver
 import org.jetbrains.exposed.v1.spring.data4.mapping.orderBy
+import org.jetbrains.exposed.v1.spring.data4.mapping.unwrapEntityId
 import org.springframework.dao.IncorrectUpdateSemanticsDataAccessException
 import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.data.domain.Page
@@ -34,6 +37,9 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
     private val entityConverter = projectionResolver.entityConverter
     private val lifecycle = projectionResolver.lifecycle
     private val versionColumn: Column<Any?>? = metadata.versionColumn
+    private val databaseGeneratedColumns = table.columns.filter {
+        it != table.id && (it.defaultValueInDb() != null || it.isDatabaseGenerated())
+    }
     private val idIsPrimitive: Boolean = metadata.persistentEntity
         .getPersistentProperty(metadata.idProperty)
         ?.type
@@ -41,8 +47,8 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
 
     /**
      * New entities are inserted with one batch insert per shape (with or without an assigned id), existing ones are updated
-     * one by one (each update needs its own row count for the checks). Afterwards every saved row is read back with as few
-     * queries as possible, so values set by the database (e.g. defaults) are part of the result.
+     * one by one (each update needs its own row count for the checks). Returned statement values are used to build the result;
+     * rows are read back only when the table has database-generated columns the driver doesn't return.
      *
      * The `BeforeConvert` and `BeforeSave` callbacks run for each entity before any statement, the `AfterSave` callbacks
      * for each saved row after all statements, both in the order of [entities].
@@ -54,16 +60,28 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
 
         val isNew = passed.map(entityInformation::isNew)
         val toSave = passed.map(::prepareSave)
-        val ids = arrayOfNulls<Any>(toSave.size) as Array<ID?>
+        val savedRows = MutableList<SavedRow<ID>?>(toSave.size) { null }
         val (newIndices, existingIndices) = toSave.indices.partition { isNew[it] }
         newIndices.groupBy { idForInsert(toSave[it]) != null }.values.forEach { indices ->
-            insertRows(indices.map(toSave::get)).forEachIndexed { i, id -> ids[indices[i]] = id }
+            insertRows(indices.map(toSave::get)).forEachIndexed { i, savedRow -> savedRows[indices[i]] = savedRow }
         }
-        existingIndices.forEach { ids[it] = updateRow(toSave[it]) }
+        existingIndices.forEach { index ->
+            savedRows[index] = SavedRow(updateRow(toSave[index]), null)
+        }
 
-        val rows = findRows(ids.map { checkNotNull(it) })
-        return ids.map { id ->
-            lifecycle.afterSave(checkNotNull(rows[id]) { "Saved row with id $id not found in table ${table.tableName}" }) as S
+        val resultById = LinkedHashMap<ID, T>()
+        savedRows.forEachIndexed { index, savedRow ->
+            val row = checkNotNull(savedRow)
+            resultById[row.id] = persistedEntity(toSave[index], row, isNew[index])
+        }
+        val readBackIds = savedRows.mapNotNull { savedRow ->
+            savedRow?.takeIf(::requiresReadBack)?.id
+        }.distinct()
+        val readBackRows = if (readBackIds.isEmpty()) emptyMap() else findRowsWithoutAfterConvert(readBackIds)
+        return savedRows.map { savedRow ->
+            val id = checkNotNull(savedRow).id
+            val entity = readBackRows[id] ?: checkNotNull(resultById[id])
+            lifecycle.afterSave(entity) as S
         }
     }
 
@@ -71,8 +89,15 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
     override fun <S : T> save(entity: S): S {
         val isNew = entityInformation.isNew(entity)
         val toSave = prepareSave(entity)
-        val id = if (isNew) insertRow(toSave) else updateRow(toSave)
-        return lifecycle.afterSave(checkNotNull(findRow(id)) { "Saved row with id $id not found in table ${table.tableName}" }) as S
+        val savedRow = if (isNew) insertRow(toSave) else SavedRow(updateRow(toSave), null)
+        val savedEntity = persistedEntity(toSave, savedRow, isNew)
+        val result = if (requiresReadBack(savedRow)) {
+            findRowWithoutAfterConvert(savedRow.id)
+                ?: error("Saved row with id ${savedRow.id} not found in table ${table.tableName}")
+        } else {
+            savedEntity
+        }
+        return lifecycle.afterSave(result) as S
     }
 
     private fun prepareSave(entity: T): T = lifecycle.beforeSave(lifecycle.beforeConvert(entity))
@@ -145,13 +170,35 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         table.deleteAll()
     }
 
-    private fun insertRow(entity: T): ID = table.insertAndGetId { writeInsert(it, entity) }.value
+    private fun insertRow(entity: T): SavedRow<ID> {
+        val statement = table.insert { writeInsert(it, entity) }
+        return SavedRow(statement[table.id].value, statement.resultedValues?.firstOrNull())
+    }
 
-    private fun insertRows(entities: List<T>): List<ID> {
+    private fun insertRows(entities: List<T>): List<SavedRow<ID>> {
         if (entities.size == 1) return listOf(insertRow(entities.single()))
         val rows = table.batchInsert(entities, shouldReturnGeneratedValues = true) { writeInsert(this, it) }
         check(rows.size == entities.size) { "Batch insert into ${table.tableName} returned ${rows.size} rows for ${entities.size} entities" }
-        return rows.map { it[table.id].value }
+        return rows.map { SavedRow(it[table.id].value, it) }
+    }
+
+    private fun requiresReadBack(savedRow: SavedRow<ID>): Boolean = databaseGeneratedColumns.isNotEmpty() &&
+        (savedRow.returnedValues == null || !currentDialect.supportsGeneratedKeysRetrieval || currentDialect.supportsOnlyIdentifiersInGeneratedKeys)
+
+    private fun persistedEntity(entity: T, savedRow: SavedRow<ID>, isNew: Boolean): T {
+        var result = metadata.withValue(entity, metadata.idProperty, savedRow.id)
+        metadata.versionProperty?.let { property ->
+            val version = if (isNew) metadata.initialVersion() else metadata.nextVersion(checkNotNull(metadata.versionOf(entity)))
+            result = metadata.withValue(result, property, version)
+        }
+        savedRow.returnedValues?.let { row ->
+            metadata.mappedProperties.forEach { (property, column) ->
+                if (row.fieldIndex.containsKey(column)) {
+                    result = metadata.withValue(result, property, row[column].unwrapEntityId())
+                }
+            }
+        }
+        return result
     }
 
     private fun writeInsert(statement: UpdateBuilder<*>, entity: T) {
@@ -197,10 +244,19 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         .singleOrNull()
         ?.let(entityConverter::convert)
 
-    private fun findRows(ids: List<ID>): Map<ID, T> =
+    private fun findRowWithoutAfterConvert(id: ID): T? = table
+        .selectAll()
+        .where { table.id eq id }
+        .singleOrNull()
+        ?.let(entityConverter::convertWithoutAfterConvert)
+
+    private fun findRowsWithoutAfterConvert(ids: List<ID>): Map<ID, T> =
         ids.distinct().chunked(IN_LIST_CHUNK_SIZE).flatMap { chunk ->
-            table.selectAll().where { table.id inList chunk }.map { it[table.id].value to entityConverter.convert(it) }
+            table.selectAll().where { table.id inList chunk }
+                .map { it[table.id].value to entityConverter.convertWithoutAfterConvert(it) }
         }.toMap()
+
+    private data class SavedRow<ID : Any>(val id: ID, val returnedValues: ResultRow?)
 
     private fun Query.toEntities(): List<T> = map(entityConverter::convert)
 

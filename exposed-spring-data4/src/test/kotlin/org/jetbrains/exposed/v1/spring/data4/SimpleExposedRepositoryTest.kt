@@ -42,6 +42,21 @@ open class SimpleExposedRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testSaveAndSaveAllDoNotReadRowsBack() {
+        val selects = captureSelects {
+            repository.save(Customer(name = "Ann", email = "ann@x.io"))
+            repository.saveAll(
+                listOf(
+                    Customer(name = "Bob", email = "bob@x.io"),
+                    Customer(name = "Carla", email = "carla@x.io"),
+                )
+            )
+        }
+
+        assertEquals(emptyList<String>(), selects)
+    }
+
+    @Test
     fun testSaveRoundTripsScalarReferenceProperty() {
         SchemaUtils.create(ScalarReferenceOrders)
         try {

@@ -126,7 +126,7 @@ open class EntityCallbackRepositoryTest {
                 BEFORE_SAVE, "BeforeSaveEvent",
                 AFTER_SAVE, "AfterSaveEvent",
             ),
-            journal.stepsWithoutReads(),
+            journal.steps(),
         )
     }
 
@@ -162,6 +162,7 @@ open class EntityCallbackRepositoryTest {
     @Test
     fun testSaveOfExistingEntityRunsCallbacksAndEventsInOrder() {
         val existing = seed(code = "A", destination = "Berlin")
+        journal.clear()
 
         shipments.save(existing.copy(status = "SHIPPED"))
 
@@ -171,7 +172,7 @@ open class EntityCallbackRepositoryTest {
                 BEFORE_SAVE, "BeforeSaveEvent",
                 AFTER_SAVE, "AfterSaveEvent",
             ),
-            journal.stepsWithoutReads(),
+            journal.steps(),
         )
     }
 
@@ -270,6 +271,7 @@ open class EntityCallbackRepositoryTest {
     @Test
     fun testSaveAllRunsCallbacksAndEventsInOrderForEachEntity() {
         val existing = seed(code = "B", destination = "Hamburg")
+        journal.clear()
 
         shipments.saveAll(listOf(Shipment(code = "A", destination = "Berlin"), existing.copy(status = "SHIPPED")))
 
@@ -278,8 +280,8 @@ open class EntityCallbackRepositoryTest {
             BEFORE_SAVE, "BeforeSaveEvent",
             AFTER_SAVE, "AfterSaveEvent",
         )
-        assertEquals(expected, journal.stepsWithoutReadsFor("A"))
-        assertEquals(expected, journal.stepsWithoutReadsFor("B"))
+        assertEquals(expected, journal.stepsFor("A"))
+        assertEquals(expected, journal.stepsFor("B"))
     }
 
     @Test
@@ -702,12 +704,7 @@ open class CallbackJournal {
 
     fun steps(): List<String> = entries.map { it.step }
 
-    /** Steps without `AfterConvert`, whether `save` reads the saved row back as entity is not part of these tests. */
-    fun stepsWithoutReads(): List<String> = steps().filterNot { it.startsWith(AFTER_CONVERT) }
-
     fun stepsFor(code: String): List<String> = entries.filter { (it.entity as? Shipment)?.code == code }.map { it.step }
-
-    fun stepsWithoutReadsFor(code: String): List<String> = stepsFor(code).filterNot { it.startsWith(AFTER_CONVERT) }
 
     fun shipmentsAt(step: String): List<Shipment> = entries.filter { it.step == step }.map { it.entity as Shipment }
 

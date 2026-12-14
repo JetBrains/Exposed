@@ -25,11 +25,15 @@ internal sealed class RowConverter<out R : Any>(private val targetType: Class<*>
     protected open val requiredColumns: List<Column<*>> get() = columns
 
     fun convert(row: ResultRow): R {
+        requireSelectedColumns(row)
+        return read(row)
+    }
+
+    protected fun requireSelectedColumns(row: ResultRow) {
         val missing = requiredColumns.filterNot { row.fieldIndex.containsKey(it) }
         check(missing.isEmpty()) {
             "Can't convert the row to ${targetType.simpleName}, these columns are not selected: ${missing.joinToString { it.name }}"
         }
-        return read(row)
     }
 
     protected abstract fun read(row: ResultRow): R
@@ -83,6 +87,11 @@ internal class EntityConverter<T : Any>(
     override val narrowsSelect: Boolean = false
 
     override fun read(row: ResultRow): T = afterConvert(instantiate(row))
+
+    fun convertWithoutAfterConvert(row: ResultRow): T {
+        requireSelectedColumns(row)
+        return instantiate(row)
+    }
 
     private fun instantiate(row: ResultRow): T {
         val provider = object : ParameterValueProvider<ExposedPersistentProperty> {

@@ -26,7 +26,7 @@ internal class ProjectionResolver<T : Any, ID : Any>(
     val lifecycle: EntityLifecycle<T> = EntityLifecycle(metadata.table),
     keepCreatedOnUpdate: Boolean = false,
 ) {
-    val entityConverter: RowConverter<T> = EntityConverter(metadata, instantiators, lifecycle::afterConvert)
+    val entityConverter: EntityConverter<T> = EntityConverter(metadata, instantiators, lifecycle::afterConvert)
 
     private val writtenProperties = metadata.mappedProperties.filterValues { it != metadata.table.id && it != metadata.versionColumn }
 
