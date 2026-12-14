@@ -55,7 +55,7 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
      * The `BeforeConvert` and `BeforeSave` callbacks run for each entity before any statement, the `AfterSave` callbacks
      * for each saved row after all statements, both in the order of [entities].
      *
-     * Referenced entities (e.g. `customer: Customer`) are saved first, through their own repository, and owned to-many rows
+     * Referenced entities (e.g. `customer: Customer`) are not saved, only their key is stored. Owned to-many rows are saved
      * after the row of their entity, see [AggregateWriter].
      */
     @Transactional
@@ -105,7 +105,7 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
         return lifecycle.afterSave(result) as S
     }
 
-    private fun prepareSave(entity: T): T = writer.cascade(lifecycle.beforeSave(lifecycle.beforeConvert(entity)))
+    private fun prepareSave(entity: T): T = lifecycle.beforeSave(lifecycle.beforeConvert(entity))
 
     @Suppress("UNCHECKED_CAST")
     private fun saveOwnedRows(entity: T, id: ID): T =

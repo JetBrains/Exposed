@@ -19,6 +19,7 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
+import org.springframework.dao.InvalidDataAccessApiUsageException
 import kotlin.reflect.KType
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.jvmErasure
@@ -26,8 +27,8 @@ import kotlin.reflect.jvm.jvmErasure
 /**
  * Writes what an object of [type] stored in [table] holds besides its plain column values:
  *
- * - **to-one references** (a [reference type][isReferenceType] in a foreign key column, e.g. `customer: Customer`): [cascade] saves
- *   referenced entities through their repository (inserted if they are new, otherwise updated), [dbValue] stores their key.
+ * - **to-one references** (a [reference type][isReferenceType] in a foreign key column, e.g. `customer: Customer`): [dbValue] stores
+ *   the key of the referenced object. The referenced row itself is never written, so a referenced entity must be saved before.
  * - **owned to-many rows** ([OwnedRelation], inferred or annotated with `@ExposedCollection`, see [ExposedMappings.relationFor]): [syncCollections] makes the rows
  *   of the relation match the collection. Many-to-many relations are only read, so they are ignored here.
  *
@@ -47,15 +48,21 @@ internal class AggregateWriter(private val table: Table, private val type: Class
 
     private inner class Reference(val property: ExposedPersistentProperty, val referee: Column<Any?>, val target: Class<*>) {
         private val refereeTable = referee.table
-        private val cascades = refereeTable is IdTable<*> && referee == refereeTable.id && mappings.isEntityOf(refereeTable, target)
+        private val isEntity = refereeTable is IdTable<*> && referee == refereeTable.id && mappings.isEntityOf(refereeTable, target)
+        private val idIsPrimitive = isEntity && mappings.persistentEntity(target).idProperty?.type?.isPrimitive == true
 
-        fun save(value: Any): Any = if (cascades) mappings.repository(refereeTable as IdTable<*>, target).save(value) else value
-
-        fun key(value: Any): Any? = if (cascades) {
-            val metadata = mappings.resolver(refereeTable as IdTable<*>, target).metadata
-            metadata.valueOf(value, metadata.idProperty)
-        } else {
-            mappings.writer(refereeTable, target).columnValue(value, referee)
+        /** The key of the referenced object [value]. Fails if it has none, because the referenced row is not written here. */
+        fun key(value: Any): Any {
+            val key = if (isEntity) {
+                val metadata = mappings.resolver(refereeTable as IdTable<*>, target).metadata
+                metadata.valueOf(value, metadata.idProperty)?.takeUnless { idIsPrimitive && it is Number && it.toLong() == 0L }
+            } else {
+                mappings.writer(refereeTable, target).columnValue(value, referee)
+            }
+            return key ?: throw InvalidDataAccessApiUsageException(
+                "${type.simpleName}.${property.name} holds a ${target.simpleName} that has no ${if (isEntity) "id" else "value for '${referee.name}'"}. " +
+                    "Save it with its own repository first: save does not write referenced entities"
+            )
         }
     }
 
@@ -89,21 +96,10 @@ internal class AggregateWriter(private val table: Table, private val type: Class
 
     val ownsRows: Boolean get() = collections.isNotEmpty()
 
-    /** Saves the referenced entities of [obj] and returns [obj] with the saved ones (a copy, for immutable types). */
-    @Suppress("UNCHECKED_CAST")
-    fun <T : Any> cascade(obj: T): T {
-        if (references.isEmpty()) return obj
-        val accessor = entity.getPropertyAccessor(obj)
-        references.values.forEach { reference ->
-            accessor.getProperty(reference.property)?.let { accessor.setProperty(reference.property, reference.save(it)) }
-        }
-        return accessor.bean
-    }
-
     /** The value to store for [property] with the [value]: the key for references, the value itself otherwise. */
     fun dbValue(property: String, value: Any?): Any? {
         val reference = references[property] ?: return value
-        return value?.let { requireNotNull(reference.key(it)) { "The ${type.simpleName}.$property to store has no key: $it" } }
+        return value?.let(reference::key)
     }
 
     /** The value [obj] stores in [column], or `null` if no property is stored in it. */
@@ -152,12 +148,11 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         val foreignKey = relation.foreignKey
         val existing = table.selectAll().where { foreignKey eq foreignKey.toDbValue(parentKey) }.toList()
         val desired = elements.map { element ->
-            val saved = cascade(element)
-            val accessor = entity.getPropertyAccessor(saved)
+            val accessor = entity.getPropertyAccessor(element)
             val values = columns.entries.associate { (property, column) ->
                 column to column.toDbValue(dbValue(property.name, accessor.getProperty(property)))
             } + (foreignKey to foreignKey.toDbValue(parentKey))
-            saved to values
+            element to values
         }
         val identity = table.primaryKey?.columns?.toList()?.takeIf { key -> desired.isEmpty() || key.all { it in desired.first().second } }
         return if (identity != null) syncByKey(identity, existing, desired) else syncByValues(foreignKey, existing, desired)

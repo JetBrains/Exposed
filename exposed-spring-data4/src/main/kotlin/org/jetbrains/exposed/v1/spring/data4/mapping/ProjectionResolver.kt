@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  * - [converterFor] reads rows as any supported type: the entity, a DTO, a closed interface projection or [ResultRow].
  *   Referenced rows and to-many rows are only loaded if the type has a property for them, see [readerFor].
  *   The to-many relations are annotated or inferred, see [ExposedMappings.relationFor].
- * - [writer] saves referenced entities and owned to-many rows, [paths] resolves property paths of queries and sorts.
+ * - [writer] gives the keys of referenced objects and saves owned to-many rows, [paths] resolves property paths of queries and sorts.
  * - [metadata] gives the property to column mapping, for building queries.
  */
 internal class ProjectionResolver<T : Any, ID : Any>(

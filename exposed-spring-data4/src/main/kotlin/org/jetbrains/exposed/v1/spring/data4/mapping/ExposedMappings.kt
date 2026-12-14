@@ -6,10 +6,8 @@ import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
 import org.jetbrains.exposed.v1.spring.data4.event.EntityLifecycle
-import org.jetbrains.exposed.v1.spring.data4.repository.SimpleExposedRepository
 import org.springframework.data.projection.ProjectionFactory
 import org.springframework.data.projection.SpelAwareProxyProjectionFactory
-import org.springframework.data.repository.core.support.PersistentEntityInformation
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.full.memberProperties
@@ -17,10 +15,9 @@ import kotlin.reflect.full.memberProperties
 /**
  * The mappings of all types to tables of one repository factory, shared by its repositories, so nested types can be read and written:
  *
- * - [resolver] and [repository]: the entity [type][Class] stored in an [IdTable], as if it had its own repository
- *   (with the same callbacks, events and auditing). Referenced entities are saved through [repository].
+ * - [resolver]: the entity [type][Class] stored in an [IdTable], as if it had its own repository
  * - [converter]: reads rows of any table as a nested type (an entity, a DTO or an interface projection)
- * - [writer]: writes the to-one references and the owned to-many rows of a type, see [AggregateWriter]
+ * - [writer]: stores the keys of to-one references and writes the owned to-many rows of a type, see [AggregateWriter]
  * - [relationFor]: the to-many relation of a property, declared with [ExposedCollection] or inferred from the foreign keys of [tables]
  *
  * [tables] are all known tables, the candidates for the to-many relations of a type.
@@ -40,7 +37,6 @@ internal class ExposedMappings(
     }
 
     private val resolvers = ConcurrentHashMap<Key, ProjectionResolver<Any, Any>>()
-    private val repositories = ConcurrentHashMap<Key, SimpleExposedRepository<Any, Any>>()
     private val converters = ConcurrentHashMap<Key, RowConverter<*>>()
     private val writers = ConcurrentHashMap<Key, AggregateWriter>()
     private val relations = ConcurrentHashMap<RelationKey, Optional<ToManyRelation>>()
@@ -68,11 +64,6 @@ internal class ExposedMappings(
             keepCreatedOnUpdate = keepCreatedOnUpdate,
             mappings = this,
         )
-    }
-
-    fun repository(table: IdTable<*>, type: Class<*>): SimpleExposedRepository<Any, Any> = repositories.getOrPut(Key(table, type)) {
-        val resolver = resolver(table, type)
-        SimpleExposedRepository(PersistentEntityInformation(resolver.metadata.persistentEntity), resolver)
     }
 
     /** Whether [type] is an entity stored in [table]: its id property is stored in the id column. */

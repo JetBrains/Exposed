@@ -79,13 +79,16 @@ abstract class ExposedSpringDataTestBase {
     /** Runs [block] and returns the SQL of every DELETE it executed in the current (test) transaction. */
     protected fun captureDeletes(block: () -> Unit): List<String> = captureStatements(StatementType.DELETE, block)
 
-    private fun captureStatements(type: StatementType, block: () -> Unit): List<String> {
+    /** Runs [block] and returns the SQL of every statement it executed in the current (test) transaction. */
+    protected fun captureSql(block: () -> Unit): List<String> = captureStatements(null, block)
+
+    private fun captureStatements(type: StatementType?, block: () -> Unit): List<String> {
         val statements = mutableListOf<String>()
         var capturing = true
         TransactionManager.current().addLogger(
             object : SqlLogger {
                 override fun log(context: StatementContext, transaction: Transaction) {
-                    if (capturing && context.statement.type == type) statements += context.sql(transaction)
+                    if (capturing && (type == null || context.statement.type == type)) statements += context.sql(transaction)
                 }
             }
         )

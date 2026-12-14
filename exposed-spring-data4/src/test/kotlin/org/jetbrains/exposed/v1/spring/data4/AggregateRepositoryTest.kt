@@ -21,6 +21,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.dao.InvalidDataAccessApiUsageException
+import org.springframework.data.annotation.Version
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.ScrollPosition
 import org.springframework.data.domain.Sort
@@ -44,6 +46,9 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     lateinit var buyers: BuyerRepository
 
     @Autowired
+    lateinit var countries: CountryRepository
+
+    @Autowired
     lateinit var staff: StaffRepository
 
     @BeforeEach
@@ -58,6 +63,8 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     private val germany = Country(name = "Germany")
 
+    private fun buyer(name: String, country: Country? = null): Buyer = buyers.save(Buyer(name = name, country = country?.let(countries::save)))
+
     private fun purchase(note: String, buyer: Buyer, vararg lines: PurchaseLine) = Purchase(buyer = buyer, note = note, lines = lines.toList())
 
     private fun label(purchase: Purchase, name: String) {
@@ -68,36 +75,62 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
         }
     }
 
-    // ---- to-one: save cascades, read loads ----
+    // ---- to-one: save stores the key, read loads ----
 
     @Test
-    fun testSaveInsertsNewReferencedEntitiesAndLoadsThem() {
-        val saved = purchases.save(purchase("first", Buyer(name = "Ann", country = germany)))
+    fun testSaveStoresTheKeyOfAReferencedEntityAndLoadsIt() {
+        val ann = buyer("Ann", germany)
+        val saved = purchases.save(purchase("first", ann))
 
-        val buyer = saved.buyer
-        assertNotNull(buyer.id)
-        assertEquals("Ann", buyer.name)
-        assertEquals("Germany", buyer.country?.name)
-        assertNotNull(buyer.country?.id)
+        assertEquals(ann, saved.buyer)
+        assertEquals("Germany", saved.buyer.country?.name)
         assertEquals(saved, purchases.findById(saved.id!!).get())
         assertEquals(1L, buyers.count())
     }
 
     @Test
-    fun testSaveUpdatesExistingReferencedEntities() {
-        val ann = buyers.save(Buyer(name = "Ann"))
-        val saved = purchases.save(purchase("first", ann.copy(name = "Anna")))
+    fun testSaveDoesNotWriteAReferencedEntity() {
+        val ann = buyer("Ann")
+        val statements = captureSql { purchases.save(purchase("first", ann.copy(name = "Anna"))) }
 
-        assertEquals(ann.id, saved.buyer.id)
-        assertEquals("Anna", buyers.findById(ann.id!!).get().name)
-        assertEquals(1L, buyers.count())
+        assertFalse(statements.any { "BUYERS" in it.uppercase() }) { statements.joinToString("\n") }
+        assertEquals("Ann", buyers.findById(ann.id!!).get().name)
+        assertEquals("Ann", purchases.findAll().single().buyer.name)
+    }
+
+    @Test
+    fun testSaveWithANewReferencedEntityFails() {
+        val exception = assertThrows<InvalidDataAccessApiUsageException> { purchases.save(purchase("first", Buyer(name = "Ann"))) }
+
+        assertEquals(
+            "Purchase.buyer holds a Buyer that has no id. Save it with its own repository first: save does not write referenced entities",
+            exception.message,
+        )
+        assertEquals(0L, purchases.count())
+        assertEquals(0L, buyers.count())
+    }
+
+    @Test
+    fun testSaveAllWithASharedVersionedReference() {
+        SchemaUtils.create(Warehouses, Parcels)
+        val factory = ExposedRepositoryFactory()
+        val warehouses = factory.getRepository(WarehouseRepository::class.java)
+        val parcels = factory.getRepository(ParcelRepository::class.java)
+        val north = warehouses.save(Warehouse(name = "North"))
+
+        val saved = parcels.saveAll(listOf(Parcel(warehouse = north, code = "a"), Parcel(warehouse = north, code = "b")))
+
+        assertEquals(listOf(north, north), saved.map { it.warehouse })
+        // the version shows that the warehouse was not written
+        assertEquals(north, warehouses.findById(north.id!!).get())
+        SchemaUtils.drop(Parcels, Warehouses)
     }
 
     @Test
     fun testNullableReferenceAndExplicitColumn() {
-        val bob = buyers.save(Buyer(name = "Bob"))
+        val bob = buyer("Bob")
         val withoutRecipient = purchases.save(purchase("self", bob))
-        val gift = purchases.save(purchase("gift", bob).copy(recipient = Buyer(name = "Carla")))
+        val gift = purchases.save(purchase("gift", bob).copy(recipient = buyer("Carla")))
 
         assertNull(withoutRecipient.recipient)
         assertEquals("Carla", gift.recipient?.name)
@@ -107,8 +140,8 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testReferencedRowsAreLoadedWithOneQueryForAllRows() {
-        val ann = buyers.save(Buyer(name = "Ann", country = germany))
-        val bob = buyers.save(Buyer(name = "Bob"))
+        val ann = buyer("Ann", germany)
+        val bob = buyer("Bob")
         purchases.saveAll(listOf(purchase("a", ann), purchase("b", bob), purchase("c", ann)))
 
         val selects = captureSelects { assertEquals(3, purchases.findAll().size) }
@@ -118,7 +151,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testEntityIdPropertyIsReadAsEntityId() {
-        val ann = buyers.save(Buyer(name = "Ann"))
+        val ann = buyer("Ann")
         val repository = ExposedRepositoryFactory().getRepository(PurchaseWithKeysRepository::class.java)
         val buyerId = EntityID(ann.id!!, Buyers)
 
@@ -135,7 +168,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testProjectionWithKeyDoesNotLoadTheReference() {
-        val saved = purchases.save(purchase("first", Buyer(name = "Ann")))
+        val saved = purchases.save(purchase("first", buyer("Ann")))
 
         val selects = captureSelects { assertEquals(PurchaseSummary("first", saved.buyer.id!!), purchases.findSummaryByNote("first")) }
         assertEquals(1, selects.size) { selects.joinToString("\n") }
@@ -143,7 +176,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testDtoAndInterfaceProjectionsWithNestedProjections() {
-        purchases.save(purchase("first", Buyer(name = "Ann", country = germany), PurchaseLine(article = "Pen", quantity = 1)))
+        purchases.save(purchase("first", buyer("Ann", germany), PurchaseLine(article = "Pen", quantity = 1)))
 
         assertEquals(PurchaseWithBuyerName("first", BuyerName("Ann")), purchases.findWithBuyerNameByNote("first"))
 
@@ -155,15 +188,16 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testExplicitColumnOfPlainProperty() {
-        purchases.save(purchase("first", Buyer(name = "Ann")))
+        purchases.save(purchase("first", buyer("Ann")))
         assertEquals(PurchaseWithBuyerAlias("first", BuyerAlias("Ann")), purchases.findWithBuyerAliasByNote("first"))
     }
 
     @Test
     fun testSelfReferencingType() {
         SchemaUtils.create(StaffMembers)
-        val boss = StaffMember(name = "Boss")
-        val saved = staff.save(StaffMember(name = "Dev", manager = StaffMember(name = "Lead", manager = boss)))
+        val boss = staff.save(StaffMember(name = "Boss"))
+        val lead = staff.save(StaffMember(name = "Lead", manager = boss))
+        val saved = staff.findById(staff.save(StaffMember(name = "Dev", manager = lead)).id!!).get()
 
         assertEquals("Lead", saved.manager?.name)
         assertEquals("Boss", saved.manager?.manager?.name)
@@ -174,7 +208,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testQueryHelperLoadsNestedObjects() {
-        purchases.save(purchase("first", Buyer(name = "Ann"), PurchaseLine(article = "Pen", quantity = 1)))
+        purchases.save(purchase("first", buyer("Ann"), PurchaseLine(article = "Pen", quantity = 1)))
         val loaded = purchases.allWithBuyerName()
         assertEquals(listOf(PurchaseWithBuyerName("first", BuyerName("Ann"))), loaded)
     }
@@ -184,7 +218,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     @Test
     fun testSaveInsertsUpdatesAndDeletesOwnedRowsByKey() {
         val saved = purchases.save(
-            purchase("first", Buyer(name = "Ann"), PurchaseLine(article = "Pen", quantity = 1), PurchaseLine(article = "Pad", quantity = 2))
+            purchase("first", buyer("Ann"), PurchaseLine(article = "Pen", quantity = 1), PurchaseLine(article = "Pad", quantity = 2))
         )
         val (pen, pad) = saved.lines
         assertNotNull(pen.id)
@@ -200,7 +234,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     @Test
     fun testSaveMatchesOwnedRowsWithoutKeyByValue() {
         val saved = purchases.save(
-            purchase("first", Buyer(name = "Ann")).copy(notes = listOf(PurchaseNote("fast"), PurchaseNote("fast"), PurchaseNote("cheap")))
+            purchase("first", buyer("Ann")).copy(notes = listOf(PurchaseNote("fast"), PurchaseNote("fast"), PurchaseNote("cheap")))
         )
         assertEquals(listOf("fast", "fast", "cheap").sorted(), saved.notes.map { it.text }.sorted())
 
@@ -212,7 +246,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testDeleteDeletesOwnedRows() {
-        val first = purchases.save(purchase("first", Buyer(name = "Ann"), PurchaseLine(article = "Pen", quantity = 1)).copy(notes = listOf(PurchaseNote("x"))))
+        val first = purchases.save(purchase("first", buyer("Ann"), PurchaseLine(article = "Pen", quantity = 1)).copy(notes = listOf(PurchaseNote("x"))))
         val second = purchases.save(purchase("second", first.buyer, PurchaseLine(article = "Pad", quantity = 1)))
         val third = purchases.save(purchase("third", first.buyer, PurchaseLine(article = "Ink", quantity = 1)))
         label(first, "urgent")
@@ -241,7 +275,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     @Test
     fun testDeleteOfReferencedRowWithoutOnDeleteRuleFails() {
         // Purchases.buyer declares no onDelete, so the database default (H2: RESTRICT) rejects deleting a referenced buyer
-        val saved = purchases.save(purchase("first", Buyer(name = "Ann")))
+        val saved = purchases.save(purchase("first", buyer("Ann")))
         val exception = assertThrows<Exception> { buyers.deleteById(saved.buyer.id!!) }
         val messages = generateSequence<Throwable>(exception) { it.cause }.mapNotNull { it.message }.toList()
         assertTrue(messages.any { "Referential integrity constraint violation" in it }) { messages.toString() }
@@ -253,7 +287,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testManyToManyIsLoadedButNotWritten() {
-        val first = purchases.save(purchase("first", Buyer(name = "Ann")))
+        val first = purchases.save(purchase("first", buyer("Ann")))
         val second = purchases.save(purchase("second", first.buyer))
         label(first, "urgent")
         label(first, "gift")
@@ -274,8 +308,8 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testFindByToOneProperties() {
-        val ann = buyers.save(Buyer(name = "Ann", country = germany))
-        val bob = buyers.save(Buyer(name = "Bob"))
+        val ann = buyer("Ann", germany)
+        val bob = buyer("Bob")
         val first = purchases.save(purchase("first", ann))
         val second = purchases.save(purchase("second", bob).copy(recipient = ann))
 
@@ -288,7 +322,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testReferencedIdIsComparedWithoutSubquery() {
-        val bob = buyers.save(Buyer(name = "Bob"))
+        val bob = buyer("Bob")
         purchases.save(purchase("first", bob))
         val sql = captureSelects { purchases.findByBuyerId(bob.id!!) }.first().uppercase()
         assertFalse("IN (SELECT" in sql) { sql }
@@ -296,7 +330,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testAndPartsOnTheSameToManyPathMatchTheSameRow() {
-        val ann = buyers.save(Buyer(name = "Ann"))
+        val ann = buyer("Ann")
         val both = purchases.save(purchase("both", ann, PurchaseLine(article = "Pen", quantity = 2)))
         // has a Pen and a line with quantity 2, but not one line with both
         purchases.save(purchase("split", ann, PurchaseLine(article = "Pen", quantity = 1), PurchaseLine(article = "Pad", quantity = 2)))
@@ -313,9 +347,9 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testSortByReferencedProperty() {
-        val carla = buyers.save(Buyer(name = "Carla"))
-        val ann = buyers.save(Buyer(name = "Ann"))
-        val bob = buyers.save(Buyer(name = "Bob"))
+        val carla = buyer("Carla")
+        val ann = buyer("Ann")
+        val bob = buyer("Bob")
         purchases.saveAll(listOf(purchase("p1", carla), purchase("p2", ann), purchase("p3", bob)))
 
         assertEquals(listOf("p2", "p3", "p1"), purchases.findByNoteStartingWithOrderByBuyerNameAsc("p").map { it.note })
@@ -329,7 +363,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     @Test
     fun testKeysetScrollByReferencedProperty() {
         val names = listOf("Dan", "Ann", "Carla", "Bob")
-        names.forEachIndexed { i, name -> purchases.save(purchase("p$i", Buyer(name = name))) }
+        names.forEachIndexed { i, name -> purchases.save(purchase("p$i", buyer(name))) }
 
         val scrolled = WindowIterator.of<Purchase> { purchases.findFirst2ByNoteStartingWith("p", it, Sort.by("buyer.name")) }
             .startingAt(ScrollPosition.keyset())
@@ -341,7 +375,7 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @Test
     fun testSortByToManyPathIsRejected() {
-        purchases.save(purchase("first", Buyer(name = "Ann")))
+        purchases.save(purchase("first", buyer("Ann")))
         assertThrows<Exception> { purchases.findAll(Sort.by("lines.article")) }
     }
 
@@ -368,6 +402,26 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
         fun findKeysByNote(note: String): List<PurchaseKeys>
     }
 
+    object Warehouses : LongIdTable("warehouses") {
+        val name = varchar("name", 255)
+        val version = long("version")
+    }
+
+    object Parcels : LongIdTable("parcels") {
+        val warehouse = reference("warehouse_id", Warehouses)
+        val code = varchar("code", 255)
+    }
+
+    data class Warehouse(val id: Long? = null, val name: String, @Version val version: Long? = null)
+
+    data class Parcel(val id: Long? = null, val warehouse: Warehouse, val code: String)
+
+    @ExposedRepository(table = Warehouses::class)
+    interface WarehouseRepository : ExposedCrudRepository<Warehouse, Long>
+
+    @ExposedRepository(table = Parcels::class)
+    interface ParcelRepository : ExposedCrudRepository<Parcel, Long>
+
     /** Nested, so the package scan of [SpringDataExposedTestConfiguration] doesn't pick it up. */
     @ExposedRepository(table = Purchases::class)
     interface OrderByToManyRepository : ExposedCrudRepository<Purchase, Long> {
@@ -380,6 +434,9 @@ interface AggregateCustomerRepository : ExposedCrudRepository<Customer, Long>
 
 @ExposedRepository(table = Buyers::class)
 interface BuyerRepository : ExposedCrudRepository<Buyer, Long>
+
+@ExposedRepository(table = Countries::class)
+interface CountryRepository : ExposedCrudRepository<Country, Long>
 
 @ExposedRepository(table = StaffMembers::class)
 interface StaffRepository : ExposedCrudRepository<StaffMember, Long>
