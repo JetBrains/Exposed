@@ -37,7 +37,7 @@ internal class EntityMetadata<T : Any, ID : Any>(
             val column = when {
                 property == declaredIdProperty -> idColumn()
                 declaredIdProperty != null && property == "id" -> null
-                else -> columnFor(table, domainType.java, property)
+                else -> mappings.columnFor(table, domainType.java, property)
             }
             column?.let { property to it }
         }

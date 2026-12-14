@@ -1,10 +1,13 @@
 package org.jetbrains.exposed.v1.spring.data4.mapping
 
+import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
+import org.jetbrains.exposed.v1.spring.data4.ExposedProperty
 import org.jetbrains.exposed.v1.spring.data4.event.EntityLifecycle
 import org.slf4j.LoggerFactory
+import org.springframework.data.annotation.Transient
 import org.springframework.data.projection.ProjectionFactory
 import org.springframework.data.projection.SpelAwareProxyProjectionFactory
 import java.util.*
@@ -20,6 +23,9 @@ import kotlin.reflect.full.memberProperties
  * - [relationFor]: the to-many relation of a property, declared with [ExposedCollection] or inferred from the foreign keys of [tables]
  *
  * [tables] are all known tables, the candidates for the to-many relations of a type.
+ *
+ * Everything that is read with reflection from a class or a table object is cached here, not in a global cache,
+ * so the classes can be unloaded with the repository factory.
  */
 internal class ExposedMappings(
     val mappingContext: ExposedMappingContext = ExposedMappingContext(),
@@ -45,6 +51,13 @@ internal class ExposedMappings(
 
         override fun hashCode(): Int = (System.identityHashCode(table) * 31 + type.hashCode()) * 31 + property.hashCode()
     }
+
+    // by identity, because tables are equal if their names are
+    private val tableColumns = Collections.synchronizedMap(IdentityHashMap<Table, TableColumns>())
+    private val annotations = ConcurrentHashMap<AnnotationKey, Optional<Annotation>>()
+    private val storedProperties = ConcurrentHashMap<Class<*>, List<String>>()
+
+    private data class AnnotationKey(val owner: Class<*>, val property: String, val type: Class<*>)
 
     /** The types being mapped on this thread, each with the property that led to it (`Owner.property`), to find cycles of types. */
     private val mapping = ThreadLocal.withInitial { ArrayList<Pair<Key, String?>>() }
@@ -91,6 +104,33 @@ internal class ExposedMappings(
         }
     }
 
+    /** The columns of the [table] object by their Kotlin property name. */
+    fun columnsOf(table: Table): TableColumns = tableColumns.getOrPut(table) { TableColumns(table) }
+
+    /** The annotation of [type] on the Kotlin property [property] of [owner] (also its getter), or on the Java field or getter. */
+    fun <A : Annotation> propertyAnnotation(owner: Class<*>, property: String, type: Class<A>): A? =
+        annotations.getOrPut(AnnotationKey(owner, property, type)) { Optional.ofNullable(readPropertyAnnotation(owner, property, type)) }
+            .map(type::cast)
+            .orElse(null)
+
+    inline fun <reified A : Annotation> propertyAnnotation(owner: Class<*>, property: String): A? = propertyAnnotation(owner, property, A::class.java)
+
+    /** The stored properties of [type]: all properties of an interface, those with a backing field of a class, without `@Transient` ones. */
+    fun storedProperties(type: Class<*>): List<String> = storedProperties.getOrPut(type) {
+        readStoredProperties(type) { propertyAnnotation<Transient>(type, it) != null }
+    }
+
+    /**
+     * The column of [table] for [property] of [owner]: the column named by [ExposedProperty], or the one with the same Kotlin name.
+     * A name in [ExposedProperty] that isn't a column property of the table object fails with an [IllegalArgumentException].
+     */
+    fun columnFor(table: Table, owner: Class<*>, property: String): Column<Any?>? {
+        val explicit = propertyAnnotation<ExposedProperty>(owner, property)?.name ?: return columnsOf(table).columnFor(property)
+        return requireNotNull(columnsOf(table).columnFor(explicit)) {
+            "@${ExposedProperty::class.simpleName}(\"$explicit\") on ${owner.simpleName}.$property: ${noColumnProperty(table, explicit)}"
+        }
+    }
+
     /** Whether [type] is an entity stored in [table]: its id property is stored in the id column. */
     fun isEntityOf(table: Table, type: Class<*>): Boolean {
         if (table !is IdTable<*> || type.isInterface || !isReferenceType(type)) return false
@@ -130,12 +170,12 @@ internal class ExposedMappings(
 
     private fun resolveRelation(owner: Table, type: Class<*>, property: String): ToManyRelation? {
         val where = "${type.simpleName}.$property"
-        type.propertyAnnotation<ExposedCollection>(property)?.let { return toManyRelation(owner, it, property, where) }
+        propertyAnnotation<ExposedCollection>(type, property)?.let { return toManyRelation(owner, it, property, where, this) }
         val propertyType = runCatching { type.kotlin.memberProperties.firstOrNull { it.name == property }?.returnType }.getOrNull() ?: return null
         val element = toManyElement(propertyType) ?: return null
         if (columnFor(owner, type, property) != null) return null
         // an inferred relation can change when a property or a table changes, so the log shows what was chosen
-        return inferRelation(owner, property, element, tables, where)?.also { logger.debug("Inferred the relation of {}: {}", where, it) }
+        return inferRelation(owner, property, element, this, where)?.also { logger.debug("Inferred the relation of {}: {}", where, it) }
     }
 
     private companion object {

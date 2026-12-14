@@ -233,7 +233,7 @@ internal class EntitySource(private val metadata: EntityMetadata<*, *>, mappings
 
 /** Nested types (referenced rows, to-many rows) are mapped to the columns of their table by name. */
 internal class TableSource(table: Table, mappings: ExposedMappings) : ColumnSource(table, mappings) {
-    override fun columnFor(property: String): Column<Any?>? = TableColumns.of(table).columnFor(property)
+    override fun columnFor(property: String): Column<Any?>? = mappings.columnsOf(table).columnFor(property)
 }
 
 /**
@@ -246,11 +246,11 @@ internal class TableSource(table: Table, mappings: ExposedMappings) : ColumnSour
  * - otherwise the column value (e.g. `customer: Long` or `customer: EntityID<Long>` for the same foreign key column)
  */
 internal fun ColumnSource.readerFor(owner: Class<*>, property: String, type: KType?): ValueReader? {
-    if (owner.propertyAnnotation<Transient>(property) != null) return null
+    if (mappings.propertyAnnotation<Transient>(owner, property) != null) return null
     val where = "${owner.simpleName}.$property"
-    val explicit = owner.propertyAnnotation<ExposedProperty>(property) != null
+    val explicit = mappings.propertyAnnotation<ExposedProperty>(owner, property) != null
     val relation = when {
-        owner.propertyAnnotation<ExposedCollection>(property) != null -> mappings.relationFor(table, owner, property)
+        mappings.propertyAnnotation<ExposedCollection>(owner, property) != null -> mappings.relationFor(table, owner, property)
         // the property of the source (e.g. the entity) is mapped to a column: no inference for the projection
         explicit || columnFor(property) != null -> null
         else -> relationOf(property) ?: mappings.relationFor(table, owner, property)
@@ -269,7 +269,7 @@ internal fun ColumnSource.readerFor(owner: Class<*>, property: String, type: KTy
             }
         }
     }
-    val column = (if (explicit) columnFor(table, owner, property) else columnFor(property)) ?: return null
+    val column = (if (explicit) mappings.columnFor(table, owner, property) else columnFor(property)) ?: return null
     val referee = column.referee
     val target = type?.jvmErasure?.java
     if (referee != null && target != null && isReferenceType(target)) {

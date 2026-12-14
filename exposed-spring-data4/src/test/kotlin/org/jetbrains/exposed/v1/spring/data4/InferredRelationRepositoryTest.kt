@@ -24,6 +24,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -634,6 +635,15 @@ open class InferredRelationRepositoryTest : ExposedSpringDataTestBase() {
         assertNull(mappings.relationFor(Shops, Shop::class.java, "name"))
         assertNull(mappings.relationFor(Shops, ShopWithAliases::class.java, "aliases"))
         assertNull(mappings.relationFor(ShopsWithOrderColumn, Shop::class.java, "orders"))
+    }
+
+    @Test
+    fun testColumnsOfATableAreCachedByEachMappings() {
+        val first = ExposedMappings()
+        val second = ExposedMappings()
+        assertSame(first.columnsOf(Shops), first.columnsOf(Shops))
+        // no global cache: what is read from a table object lives as long as the mappings of one repository factory
+        assertNotSame(first.columnsOf(Shops), second.columnsOf(Shops))
     }
 
     @Test

@@ -85,7 +85,7 @@ internal class AggregateWriter(private val table: Table, private val type: Class
 
     private val columns: Map<ExposedPersistentProperty, Column<Any?>> = entity
         .filter { it !in relations }
-        .mapNotNull { property -> columnFor(table, type, property.name)?.let { property to it } }
+        .mapNotNull { property -> mappings.columnFor(table, type, property.name)?.let { property to it } }
         .toMap()
 
     private val references: Map<String, Reference> = columns.mapNotNull { (property, column) ->
@@ -129,7 +129,7 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         val properties = runCatching { mappings.persistentEntity(target) }.getOrNull() ?: return null
         val isId = (column.table as? IdTable<*>)?.id == column
         val property = properties.idProperty?.takeIf { isId }
-            ?: properties.firstOrNull { runCatching { columnFor(column.table, target, it.name) }.getOrNull() == column }
+            ?: properties.firstOrNull { runCatching { mappings.columnFor(column.table, target, it.name) }.getOrNull() == column }
             ?: return null
         val zeroIsNoKey = isId && property.type.isPrimitive
         return { obj -> properties.getPropertyAccessor(obj).getProperty(property)?.takeUnless { zeroIsNoKey && it is Number && it.toLong() == 0L } }

@@ -8,7 +8,6 @@ import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappings
 import org.jetbrains.exposed.v1.spring.data4.mapping.JoinRelation
 import org.jetbrains.exposed.v1.spring.data4.mapping.OwnedRelation
 import org.jetbrains.exposed.v1.spring.data4.mapping.ToManyRelation
-import org.jetbrains.exposed.v1.spring.data4.mapping.columnFor
 import org.jetbrains.exposed.v1.spring.data4.mapping.isReferenceType
 import org.springframework.data.core.PropertyPath
 import org.springframework.data.core.PropertyReferenceException
@@ -107,7 +106,7 @@ internal class PropertyPathResolver(private val metadata: EntityMetadata<*, *>, 
             table = next.last().childTable
             path = path.next()!!
         }
-        val leaf = requireNotNull(columnFor(table, path.owningType.type, path.segment)) {
+        val leaf = requireNotNull(mappings.columnFor(table, path.owningType.type, path.segment)) {
             "No column found for '${path.segment}' of the path '${root.toDotPath()}' in table ${table.tableName}"
         }
         val last = hops.last()
@@ -135,7 +134,7 @@ internal class PropertyPathResolver(private val metadata: EntityMetadata<*, *>, 
     private fun hops(table: Table, path: PropertyPath, root: PropertyPath, isRoot: Boolean): List<Hop> {
         val owner = path.owningType.type
         relation(table, path, root)?.let { return relationHops(it) }
-        val column = if (isRoot) metadata.columnFor(path.segment) else columnFor(table, owner, path.segment)
+        val column = if (isRoot) metadata.columnFor(path.segment) else mappings.columnFor(table, owner, path.segment)
         val target = column?.referee
         require(column != null && target != null) {
             "'${path.segment}' of the path '${root.toDotPath()}' is neither a foreign key column of table ${table.tableName} " +

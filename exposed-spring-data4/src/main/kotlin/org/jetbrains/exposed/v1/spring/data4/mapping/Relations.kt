@@ -8,10 +8,8 @@ import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
 import org.jetbrains.exposed.v1.spring.data4.ExposedProperty
 import org.springframework.core.annotation.AnnotatedElementUtils
-import org.springframework.data.annotation.Transient
 import org.springframework.data.mapping.model.SimpleTypeHolder
 import org.springframework.util.ReflectionUtils
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KType
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.javaField
@@ -64,7 +62,7 @@ internal class JoinRelation(
  * Invalid declarations fail with an [IllegalArgumentException].
  */
 @Suppress("UNCHECKED_CAST")
-internal fun toManyRelation(owner: Table, annotation: ExposedCollection, property: String, where: String): ToManyRelation {
+internal fun toManyRelation(owner: Table, annotation: ExposedCollection, property: String, where: String, mappings: ExposedMappings): ToManyRelation {
     val name = "@${ExposedCollection::class.simpleName}"
     val child = requireNotNull(annotation.table.objectInstance) {
         "$name on '$property' must name a table object, but ${annotation.table.qualifiedName} is not one ($where)"
@@ -77,7 +75,7 @@ internal fun toManyRelation(owner: Table, annotation: ExposedCollection, propert
         }
         candidates.single()
     } else {
-        val column = requireNotNull(TableColumns.of(child).columnFor(annotation.property)) {
+        val column = requireNotNull(mappings.columnsOf(child).columnFor(annotation.property)) {
             "${noColumnProperty(child, annotation.property)} (property of $name on '$property', $where)"
         }
         requireNotNull(candidates.singleOrNull { column in it.references }) {
@@ -87,7 +85,7 @@ internal fun toManyRelation(owner: Table, annotation: ExposedCollection, propert
     val (childKey, parentKey) = foreignKey.references.entries.single()
     if (annotation.targetProperty.isEmpty()) return OwnedRelation(parentKey as Column<Any?>, child, childKey as Column<Any?>)
 
-    val targetKey = requireNotNull(TableColumns.of(child).columnFor(annotation.targetProperty)) {
+    val targetKey = requireNotNull(mappings.columnsOf(child).columnFor(annotation.targetProperty)) {
         "${noColumnProperty(child, annotation.targetProperty)} (targetProperty of $name on '$property', $where)"
     }
     val referee = requireNotNull(targetKey.referee) {
@@ -98,7 +96,7 @@ internal fun toManyRelation(owner: Table, annotation: ExposedCollection, propert
 }
 
 /**
- * Infers the to-many relation of [property] (a collection of [element]) of a type mapped to [owner] from the foreign keys in [registry].
+ * Infers the to-many relation of [property] (a collection of [element]) of a type mapped to [owner] from the foreign keys of the tables of [mappings].
  * [where] describes the property for error messages.
  *
  * An owned candidate is a table with a single-column foreign key to [owner] and columns for the stored properties of [element].
@@ -110,13 +108,13 @@ internal fun toManyRelation(owner: Table, annotation: ExposedCollection, propert
  * Returns `null` if [element] is a simple type, so the property isn't a relation. Fails with an [IllegalArgumentException]
  * if there is no candidate or more than one, the message lists them and names the attribute of [ExposedCollection] to set.
  */
-internal fun inferRelation(owner: Table, property: String, element: Class<*>, registry: ExposedTableRegistry, where: String): ToManyRelation? {
+internal fun inferRelation(owner: Table, property: String, element: Class<*>, mappings: ExposedMappings, where: String): ToManyRelation? {
     if (!isReferenceType(element)) return null
-    val candidates = registry.incoming(owner).flatMap { foreignKey ->
+    val candidates = mappings.tables.incoming(owner).flatMap { foreignKey ->
         val child = foreignKey.childColumn.table
-        val owned = if (fits(element, child)) listOf(Candidate(foreignKey, null)) else emptyList()
+        val owned = if (mappings.fits(element, child)) listOf(Candidate(foreignKey, null)) else emptyList()
         val joins = child.foreignKeys
-            .filter { it.references.size == 1 && it.childColumn !== foreignKey.childColumn && fits(element, it.parentColumn.table) }
+            .filter { it.references.size == 1 && it.childColumn !== foreignKey.childColumn && mappings.fits(element, it.parentColumn.table) }
             .map { Candidate(foreignKey, it) }
         owned + joins
     }
@@ -166,24 +164,21 @@ private val ForeignKeyConstraint.parentColumn: Column<*> get() = references.valu
 /** `Table.property`, the Kotlin names of the table object and the column, as used in [ExposedCollection]. */
 internal fun kotlinName(column: Column<*>): String {
     // compared by equality: the column of a nullable foreign key is not the instance that the constraint holds
-    val property = TableColumns.of(column.table).columns.entries.firstOrNull { it.value == column }?.key ?: column.name
+    val property = TableColumns(column.table).columns.entries.firstOrNull { it.value == column }?.key ?: column.name
     return "${column.table::class.simpleName}.$property"
 }
 
 /** Whether every property of [element] (except to-many and transient ones) has a column in [table]. */
-private fun fits(element: Class<*>, table: Table): Boolean =
-    elementProperties(element).all { runCatching { columnFor(table, element, it) }.getOrNull() != null }
+private fun ExposedMappings.fits(element: Class<*>, table: Table): Boolean =
+    storedProperties(element).all { runCatching { columnFor(table, element, it) }.getOrNull() != null }
 
-private val elementProperties = ConcurrentHashMap<Class<*>, List<String>>()
-
-/** The stored properties of [type]: all properties of an interface, those with a backing field of a class. */
-private fun elementProperties(type: Class<*>): List<String> = elementProperties.getOrPut(type) {
+/** The stored properties of [type]: all properties of an interface, those with a backing field of a class. [isTransient] gives the `@Transient` ones. */
+internal fun readStoredProperties(type: Class<*>, isTransient: (String) -> Boolean): List<String> =
     runCatching { type.kotlin.memberProperties.toList() }.getOrDefault(emptyList())
         .filter { type.isInterface || it.javaField != null }
         .filter { toManyElement(it.returnType) == null && !Map::class.java.isAssignableFrom(it.returnType.jvmErasure.java) }
-        .filter { findPropertyAnnotation(type, it.name, Transient::class.java) == null }
+        .filterNot { isTransient(it.name) }
         .map { it.name }
-}
 
 /** The element class of [type] if it is a `List`, `Set`, `Collection` or `Iterable`, otherwise `null`. */
 internal fun toManyElement(type: KType): Class<*>? {
@@ -193,22 +188,11 @@ internal fun toManyElement(type: KType): Class<*>? {
 }
 
 /**
- * The column of [table] for [property] of [owner]: the column named by [ExposedProperty], or the one with the same Kotlin name.
- * A name in [ExposedProperty] that isn't a column property of the table object fails with an [IllegalArgumentException].
- */
-internal fun columnFor(table: Table, owner: Class<*>, property: String): Column<Any?>? {
-    val explicit = findPropertyAnnotation(owner, property, ExposedProperty::class.java)?.name ?: return TableColumns.of(table).columnFor(property)
-    return requireNotNull(TableColumns.of(table).columnFor(explicit)) {
-        "@${ExposedProperty::class.simpleName}(\"$explicit\") on ${owner.simpleName}.$property: ${noColumnProperty(table, explicit)}"
-    }
-}
-
-/**
  * The message for a [name] that is not a column property of the [table] object. If [name] is the database name of a column,
  * the message gives the property to use.
  */
 internal fun noColumnProperty(table: Table, name: String): String {
-    val columns = TableColumns.of(table).columns
+    val columns = TableColumns(table).columns
     val objectName = table::class.simpleName
     val byDatabaseName = columns.entries.firstOrNull { it.value.name.equals(name, ignoreCase = true) }?.key
     return if (byDatabaseName != null) {
@@ -246,18 +230,8 @@ internal fun collectionElement(type: KType, where: String): Pair<Class<*>, Boole
     return element.jvmErasure.java to isSet
 }
 
-private data class AnnotationKey(val owner: Class<*>, val property: String, val type: Class<*>)
-
-private val annotations = ConcurrentHashMap<AnnotationKey, Any>()
-private val none = Any()
-
 /** The annotation on the Kotlin property [property] of [owner] (also its getter), or on the Java field or getter. */
-internal fun <A : Annotation> findPropertyAnnotation(owner: Class<*>, property: String, type: Class<A>): A? {
-    val found = annotations.getOrPut(AnnotationKey(owner, property, type)) { lookUp(owner, property, type) ?: none }
-    return if (found === none) null else type.cast(found)
-}
-
-private fun <A : Annotation> lookUp(owner: Class<*>, property: String, type: Class<A>): A? {
+internal fun <A : Annotation> readPropertyAnnotation(owner: Class<*>, property: String, type: Class<A>): A? {
     val kotlinProperty = runCatching { owner.kotlin.memberProperties.firstOrNull { it.name == property } }.getOrNull()
     kotlinProperty?.let { p ->
         (p.annotations + p.getter.annotations).firstOrNull { type.isInstance(it) }?.let { return type.cast(it) }
@@ -265,5 +239,3 @@ private fun <A : Annotation> lookUp(owner: Class<*>, property: String, type: Cla
     }
     return ReflectionUtils.findField(owner, property)?.let { AnnotatedElementUtils.findMergedAnnotation(it, type) }
 }
-
-internal inline fun <reified A : Annotation> Class<*>.propertyAnnotation(property: String): A? = findPropertyAnnotation(this, property, A::class.java)
