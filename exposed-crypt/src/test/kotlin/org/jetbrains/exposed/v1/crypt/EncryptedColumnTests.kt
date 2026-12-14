@@ -8,14 +8,22 @@ import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
+import org.jetbrains.exposed.v1.tests.NOT_APPLICABLE_TO_R2DBC
+import org.jetbrains.exposed.v1.tests.TestDB
 import org.jetbrains.exposed.v1.tests.shared.assertEquals
 import org.jetbrains.exposed.v1.tests.shared.assertTrue
+import org.junit.jupiter.api.Assumptions
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 class EncryptedColumnTests : DatabaseTestsBase() {
+    @Tag(NOT_APPLICABLE_TO_R2DBC)
     @Test
     fun testOutputLengthOfEncryption() {
+        Assumptions.assumeTrue(TestDB.H2_V2 in TestDB.enabledDialects())
+
         fun testSize(algorithm: String, encryptor: Encryptor, str: String) =
             assertEquals(
                 encryptor.maxColLength(str.toByteArray().size),
@@ -23,15 +31,9 @@ class EncryptedColumnTests : DatabaseTestsBase() {
                 "Failed to calculate length of $algorithm's output."
             )
 
-        val encryptors = arrayOf(
-            "AES_256_PBE_GCM" to Algorithms.AES_256_PBE_GCM("passwd", "12345678"),
-            "AES_256_PBE_CBC" to Algorithms.AES_256_PBE_CBC("passwd", "12345678"),
-            "BLOW_FISH" to Algorithms.BLOW_FISH("sadsad"),
-            "TRIPLE_DES" to Algorithms.TRIPLE_DES("1".repeat(24))
-        )
         val testStrings = arrayOf("1", "2".repeat(10), "3".repeat(31), "4".repeat(1001), "5".repeat(5391))
 
-        for ((algorithm, encryptor) in encryptors) {
+        for ((algorithm, encryptor) in allEncryptors()) {
             for (testStr in testStrings) {
                 testSize(algorithm, encryptor, testStr)
             }
@@ -124,4 +126,66 @@ class EncryptedColumnTests : DatabaseTestsBase() {
             assertEquals(updatedAddress, stringTable.selectAll().where { stringTable.id eq id }.single()[stringTable.address])
         }
     }
+
+    @Tag(NOT_APPLICABLE_TO_R2DBC)
+    @Test
+    fun testEncryptedBinaryPreservesInvalidUtf8Bytes() {
+        Assumptions.assumeTrue(TestDB.H2_V2 in TestDB.enabledDialects())
+
+        val inputs = listOf(
+            byteArrayOf(0x89.toByte(), 0x00),
+            byteArrayOf(0x8a.toByte(), 0x00),
+            ByteArray(256) { it.toByte() }
+        )
+
+        for ((algorithm, encryptor) in allEncryptors()) {
+            val transformer = ByteArrayEncryptionTransformer(encryptor)
+            for (input in inputs) {
+                assertContentEquals(
+                    input,
+                    transformer.wrap(transformer.unwrap(input)),
+                    "$algorithm did not recover the original bytes ${input.joinToString(" ") { "%02x".format(it) }}"
+                )
+            }
+        }
+    }
+
+    @Test
+    fun testEncryptedBinaryReadsExistingRows() {
+        val input = "Zürich – 東京".toByteArray()
+        val encryptors = allEncryptors()
+
+        val tableName = "enc_binary_existing"
+        val existingTable = object : IntIdTable(tableName) {
+            val cipherColumns = encryptors.map { (algorithm, encryptor) ->
+                binary(algorithm, encryptor.maxColLength(input.size))
+            }
+        }
+        val encryptedTable = object : IntIdTable(tableName) {
+            val cipherColumns = encryptors.map { (algorithm, encryptor) ->
+                encryptedBinary(algorithm, encryptor.maxColLength(input.size), encryptor)
+            }
+        }
+
+        withTables(existingTable) {
+            // Stores the value exactly as ByteArrayEncryptionTransformer.unwrap() wrote it before byte-level encryption
+            val id = existingTable.insertAndGetId { row ->
+                existingTable.cipherColumns.zip(encryptors).forEach { (column, algorithmToEncryptor) ->
+                    row[column] = algorithmToEncryptor.second.encrypt(String(input)).toByteArray()
+                }
+            }
+
+            val result = encryptedTable.selectAll().where { encryptedTable.id eq id }.single()
+            encryptedTable.cipherColumns.zip(encryptors).forEach { (column, algorithmToEncryptor) ->
+                assertContentEquals(input, result[column], "${algorithmToEncryptor.first} did not read the existing row")
+            }
+        }
+    }
+
+    private fun allEncryptors(): List<Pair<String, Encryptor>> = listOf(
+        "AES_256_PBE_GCM" to Algorithms.AES_256_PBE_GCM("passwd", "12345678"),
+        "AES_256_PBE_CBC" to Algorithms.AES_256_PBE_CBC("passwd", "12345678"),
+        "BLOW_FISH" to Algorithms.BLOW_FISH("sadsad"),
+        "TRIPLE_DES" to Algorithms.TRIPLE_DES("1".repeat(24))
+    )
 }
