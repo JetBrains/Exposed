@@ -14,11 +14,12 @@ internal sealed class ValueReader {
     abstract fun prepare(rows: List<ResultRow>): (ResultRow) -> Any?
 }
 
-/** The value of [column] itself (the plain value for `EntityID`s). */
-internal class ColumnReader(private val column: Column<*>) : ValueReader() {
+/** The value of [column] itself: the `EntityID` if [keepEntityId] is set (the property has that type), otherwise its plain value. */
+internal class ColumnReader(private val column: Column<*>, private val keepEntityId: Boolean = false) : ValueReader() {
     override val columns: List<Column<*>> = listOf(column)
 
-    override fun prepare(rows: List<ResultRow>): (ResultRow) -> Any? = { row -> row[column].unwrapEntityId() }
+    override fun prepare(rows: List<ResultRow>): (ResultRow) -> Any? =
+        if (keepEntityId) { row -> row[column] } else { row -> row[column].unwrapEntityId() }
 }
 
 /** The row referenced by the foreign key [column] (`null` if the column is), loaded with one query for all rows and converted by [converter]. */

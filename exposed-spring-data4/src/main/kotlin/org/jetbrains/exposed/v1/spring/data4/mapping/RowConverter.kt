@@ -3,6 +3,7 @@ package org.jetbrains.exposed.v1.spring.data4.mapping
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.spring.data4.ExposedCollection
 import org.jetbrains.exposed.v1.spring.data4.ExposedProperty
 import org.springframework.data.annotation.Transient
@@ -229,7 +230,7 @@ internal class TableSource(table: Table, mappings: ExposedMappings) : ColumnSour
  *   or inferred from the foreign keys (see [ExposedMappings.relationFor]): the rows of the relation, as a collection of the element type.
  *   Nothing is inferred if [owner] names a column with `@ExposedProperty` or the source maps the property to a column
  * - a foreign key column and a [reference type][isReferenceType] (e.g. `customer: Customer`): the referenced row, converted to [type]
- * - otherwise the column value (e.g. `customer: Long` for the same foreign key column)
+ * - otherwise the column value (e.g. `customer: Long` or `customer: EntityID<Long>` for the same foreign key column)
  */
 internal fun ColumnSource.readerFor(owner: Class<*>, property: String, type: KType?): ValueReader? {
     if (owner.propertyAnnotation<Transient>(property) != null) return null
@@ -262,5 +263,5 @@ internal fun ColumnSource.readerFor(owner: Class<*>, property: String, type: KTy
         return ReferenceReader(column, referee, mappings.converter(referee.table, target))
     }
     if (!explicit && referee == null && type != null) checkType(owner, property, type)
-    return ColumnReader(column)
+    return ColumnReader(column, keepEntityId = target == EntityID::class.java)
 }

@@ -2,6 +2,7 @@ package org.jetbrains.exposed.v1.spring.data4
 
 import org.jetbrains.exposed.v1.core.ReferenceOption
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -113,6 +114,21 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
         val selects = captureSelects { assertEquals(3, purchases.findAll().size) }
         // purchases, buyers, countries, lines, notes, labels (links)
         assertEquals(6, selects.size) { selects.joinToString("\n") }
+    }
+
+    @Test
+    fun testEntityIdPropertyIsReadAsEntityId() {
+        val ann = buyers.save(Buyer(name = "Ann"))
+        val repository = ExposedRepositoryFactory().getRepository(PurchaseWithKeysRepository::class.java)
+        val buyerId = EntityID(ann.id!!, Buyers)
+
+        val saved = repository.save(PurchaseWithKeys(buyer = buyerId, note = "first"))
+
+        assertEquals(buyerId, saved.buyer)
+        assertNull(saved.recipient)
+        assertEquals(saved, repository.findById(saved.id!!).get())
+        assertEquals(listOf(saved), repository.findByNote("first"))
+        assertEquals(buyerId, repository.findKeysByNote("first").single().buyer)
     }
 
     // ---- projections decide what is loaded ----
@@ -335,6 +351,21 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
         val exception = assertThrows<Exception> { factory.getRepository(OrderByToManyRepository::class.java) }
         val messages = generateSequence<Throwable>(exception) { it.cause }.mapNotNull { it.message }.toList()
         assertTrue(messages.any { "to-many" in it }) { messages.toString() }
+    }
+
+    data class PurchaseWithKeys(
+        val id: Long? = null,
+        val buyer: EntityID<Long>,
+        @ExposedProperty("giftFor") val recipient: EntityID<Long>? = null,
+        val note: String,
+    )
+
+    data class PurchaseKeys(val buyer: EntityID<Long>)
+
+    @ExposedRepository(table = Purchases::class)
+    interface PurchaseWithKeysRepository : ExposedCrudRepository<PurchaseWithKeys, Long> {
+        fun findByNote(note: String): List<PurchaseWithKeys>
+        fun findKeysByNote(note: String): List<PurchaseKeys>
     }
 
     /** Nested, so the package scan of [SpringDataExposedTestConfiguration] doesn't pick it up. */
