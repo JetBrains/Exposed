@@ -1,0 +1,118 @@
+public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/EnableExposedRepositories : java/lang/annotation/Annotation {
+	public abstract fun basePackageClasses ()[Ljava/lang/Class;
+	public abstract fun basePackages ()[Ljava/lang/String;
+	public abstract fun bootstrapMode ()Lorg/springframework/data/repository/config/BootstrapMode;
+	public abstract fun considerNestedRepositories ()Z
+	public abstract fun excludeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
+	public abstract fun includeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
+	public abstract fun repositoryImplementationPostfix ()Ljava/lang/String;
+	public abstract fun transactionManagerRef ()Ljava/lang/String;
+	public abstract fun value ()[Ljava/lang/String;
+}
+
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository : org/springframework/data/repository/Repository {
+}
+
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/ExposedCrudRepository : org/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository, org/springframework/data/repository/ListCrudRepository, org/springframework/data/repository/ListPagingAndSortingRepository {
+}
+
+public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedRepositoriesConfig : java/lang/annotation/Annotation {
+	public abstract fun basePackageClasses ()[Ljava/lang/Class;
+	public abstract fun basePackages ()[Ljava/lang/String;
+	public abstract fun bootstrapMode ()Lorg/springframework/data/repository/config/BootstrapMode;
+	public abstract fun considerNestedRepositories ()Z
+	public abstract fun excludeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
+	public abstract fun includeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
+	public abstract fun namedQueriesLocation ()Ljava/lang/String;
+	public abstract fun repositoryFactoryBeanClass ()Ljava/lang/Class;
+	public abstract fun repositoryImplementationPostfix ()Ljava/lang/String;
+	public abstract fun transactionManagerRef ()Ljava/lang/String;
+	public abstract fun value ()[Ljava/lang/String;
+}
+
+public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/ExposedRepository : java/lang/annotation/Annotation {
+	public abstract fun table ()Ljava/lang/Class;
+}
+
+public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4/auditing/EnableExposedAuditing : java/lang/annotation/Annotation {
+	public abstract fun auditorAwareRef ()Ljava/lang/String;
+	public abstract fun dateTimeProviderRef ()Ljava/lang/String;
+	public abstract fun modifyOnCreate ()Z
+	public abstract fun setDates ()Z
+}
+
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/event/AfterConvertCallback : org/springframework/data/mapping/callback/EntityCallback {
+	public abstract fun onAfterConvert (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)Ljava/lang/Object;
+}
+
+public final class org/jetbrains/exposed/v1/spring/data4/event/AfterConvertEvent : org/jetbrains/exposed/v1/spring/data4/event/ExposedEntityEvent {
+	public fun <init> (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)V
+}
+
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/event/AfterDeleteCallback : org/springframework/data/mapping/callback/EntityCallback {
+	public abstract fun onAfterDelete (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)Ljava/lang/Object;
+}
+
+public final class org/jetbrains/exposed/v1/spring/data4/event/AfterDeleteEvent : org/jetbrains/exposed/v1/spring/data4/event/ExposedEntityEvent {
+	public fun <init> (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)V
+}
+
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/event/AfterSaveCallback : org/springframework/data/mapping/callback/EntityCallback {
+	public abstract fun onAfterSave (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)Ljava/lang/Object;
+}
+
+public final class org/jetbrains/exposed/v1/spring/data4/event/AfterSaveEvent : org/jetbrains/exposed/v1/spring/data4/event/ExposedEntityEvent {
+	public fun <init> (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)V
+}
+
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/event/BeforeConvertCallback : org/springframework/data/mapping/callback/EntityCallback {
+	public abstract fun onBeforeConvert (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)Ljava/lang/Object;
+}
+
+public final class org/jetbrains/exposed/v1/spring/data4/event/BeforeConvertEvent : org/jetbrains/exposed/v1/spring/data4/event/ExposedEntityEvent {
+	public fun <init> (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)V
+}
+
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/event/BeforeDeleteCallback : org/springframework/data/mapping/callback/EntityCallback {
+	public abstract fun onBeforeDelete (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)Ljava/lang/Object;
+}
+
+public final class org/jetbrains/exposed/v1/spring/data4/event/BeforeDeleteEvent : org/jetbrains/exposed/v1/spring/data4/event/ExposedEntityEvent {
+	public fun <init> (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)V
+}
+
+public abstract interface class org/jetbrains/exposed/v1/spring/data4/event/BeforeSaveCallback : org/springframework/data/mapping/callback/EntityCallback {
+	public abstract fun onBeforeSave (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)Ljava/lang/Object;
+}
+
+public final class org/jetbrains/exposed/v1/spring/data4/event/BeforeSaveEvent : org/jetbrains/exposed/v1/spring/data4/event/ExposedEntityEvent {
+	public fun <init> (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)V
+}
+
+public abstract class org/jetbrains/exposed/v1/spring/data4/event/ExposedEntityEvent : org/springframework/context/ApplicationEvent, org/springframework/core/ResolvableTypeProvider {
+	public fun <init> (Ljava/lang/Object;Lorg/jetbrains/exposed/v1/core/Table;)V
+	public final fun getEntity ()Ljava/lang/Object;
+	public fun getResolvableType ()Lorg/springframework/core/ResolvableType;
+	public final fun getTable ()Lorg/jetbrains/exposed/v1/core/Table;
+}
+
+public final class org/jetbrains/exposed/v1/spring/data4/query/QueryKt {
+	public static final fun queryMapped (Lorg/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun queryRow (Lorg/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository;Ljava/lang/Class;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun queryRows (Lorg/jetbrains/exposed/v1/spring/data4/ExposedBaseRepository;Ljava/lang/Class;Lkotlin/jvm/functions/Function0;)Ljava/util/List;
+}
+
+public final class org/jetbrains/exposed/v1/spring/data4/repository/ExposedRepositoryConfigExtension : org/springframework/data/repository/config/RepositoryConfigurationExtensionSupport {
+	public static final field Companion Lorg/jetbrains/exposed/v1/spring/data4/repository/ExposedRepositoryConfigExtension$Companion;
+	public static final field MAPPING_CONTEXT_BEAN_NAME Ljava/lang/String;
+	public fun <init> ()V
+	public fun getModuleIdentifier ()Ljava/lang/String;
+	public fun getModuleName ()Ljava/lang/String;
+	public fun getRepositoryFactoryBeanClassName ()Ljava/lang/String;
+	public fun postProcess (Lorg/springframework/beans/factory/support/BeanDefinitionBuilder;Lorg/springframework/data/repository/config/AnnotationRepositoryConfigurationSource;)V
+	public fun registerBeansForRoot (Lorg/springframework/beans/factory/support/BeanDefinitionRegistry;Lorg/springframework/data/repository/config/RepositoryConfigurationSource;)V
+}
+
+public final class org/jetbrains/exposed/v1/spring/data4/repository/ExposedRepositoryConfigExtension$Companion {
+}
+
