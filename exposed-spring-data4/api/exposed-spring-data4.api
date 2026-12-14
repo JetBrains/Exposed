@@ -5,7 +5,6 @@ public abstract interface annotation class org/jetbrains/exposed/v1/spring/data4
 	public abstract fun considerNestedRepositories ()Z
 	public abstract fun excludeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
 	public abstract fun includeFilters ()[Lorg/springframework/context/annotation/ComponentScan$Filter;
-	public abstract fun repositoryFactoryBeanClass ()Ljava/lang/Class;
 	public abstract fun repositoryImplementationPostfix ()Ljava/lang/String;
 	public abstract fun transactionManagerRef ()Ljava/lang/String;
 	public abstract fun value ()[Ljava/lang/String;

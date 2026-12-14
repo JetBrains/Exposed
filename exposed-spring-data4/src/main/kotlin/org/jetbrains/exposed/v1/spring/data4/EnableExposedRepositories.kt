@@ -2,7 +2,6 @@ package org.jetbrains.exposed.v1.spring.data4
 
 import org.jetbrains.exposed.v1.core.InternalApi
 import org.jetbrains.exposed.v1.spring.data4.repository.ExposedRepositoriesRegistrar
-import org.jetbrains.exposed.v1.spring.data4.repository.ExposedRepositoryFactoryBean
 import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Import
 import org.springframework.core.annotation.AliasFor
@@ -29,7 +28,6 @@ import kotlin.reflect.KClass
  * @property includeFilters Additional component-scan filters for repository detection.
  * @property excludeFilters Component-scan filters that exclude repositories from detection.
  * @property repositoryImplementationPostfix Suffix used to find custom repository implementations.
- * @property repositoryFactoryBeanClass Factory bean class used to create repository instances.
  * @property considerNestedRepositories Whether nested repository interfaces should be considered.
  * @property bootstrapMode When repository instances are initialized.
  * @property transactionManagerRef Name of the Exposed [org.jetbrains.exposed.v1.spring7.transaction.SpringTransactionManager] bean.
@@ -55,8 +53,6 @@ annotation class EnableExposedRepositories(
     val excludeFilters: Array<ComponentScan.Filter> = [],
     @get:AliasFor(annotation = ExposedRepositoriesConfig::class, attribute = "repositoryImplementationPostfix")
     val repositoryImplementationPostfix: String = "Impl",
-    @get:AliasFor(annotation = ExposedRepositoriesConfig::class, attribute = "repositoryFactoryBeanClass")
-    val repositoryFactoryBeanClass: KClass<*> = ExposedRepositoryFactoryBean::class,
     @get:AliasFor(annotation = ExposedRepositoriesConfig::class, attribute = "considerNestedRepositories")
     val considerNestedRepositories: Boolean = false,
     @get:AliasFor(annotation = ExposedRepositoriesConfig::class, attribute = "bootstrapMode")
