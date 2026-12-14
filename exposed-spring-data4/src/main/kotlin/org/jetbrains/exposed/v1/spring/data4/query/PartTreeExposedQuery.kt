@@ -11,6 +11,7 @@ import org.jetbrains.exposed.v1.spring.data4.mapping.nullsSortHigh
 import org.jetbrains.exposed.v1.spring.data4.mapping.toDbValue
 import org.jetbrains.exposed.v1.spring.data4.mapping.unwrapEntityId
 import org.jetbrains.exposed.v1.spring.data4.query.ExposedQueryCreator.Companion.isStringColumn
+import org.jetbrains.exposed.v1.spring.data4.repository.IN_LIST_CHUNK_SIZE
 import org.springframework.dao.IncorrectResultSizeDataAccessException
 import org.springframework.data.domain.*
 import org.springframework.data.repository.query.ParametersParameterAccessor
@@ -99,7 +100,9 @@ internal class PartTreeExposedQuery<T : Any, ID : Any>(
         }
         val rows = query.toList()
         val ids = rows.map { it[table.id] }
-        if (ids.isNotEmpty()) table.deleteWhere { SingleValueInListOp(table.id, ids, isInList = true) }
+        ids.chunked(IN_LIST_CHUNK_SIZE).forEach { chunk ->
+            table.deleteWhere { SingleValueInListOp(table.id, chunk, isInList = true) }
+        }
         return rows.map(converter::convert)
     }
 

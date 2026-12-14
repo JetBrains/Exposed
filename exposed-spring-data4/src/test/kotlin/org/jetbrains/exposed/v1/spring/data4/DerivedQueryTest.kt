@@ -1,5 +1,10 @@
 package org.jetbrains.exposed.v1.spring.data4
 
+import org.jetbrains.exposed.v1.core.SqlLogger
+import org.jetbrains.exposed.v1.core.Transaction
+import org.jetbrains.exposed.v1.core.statements.StatementContext
+import org.jetbrains.exposed.v1.core.statements.StatementType
+import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -413,6 +418,24 @@ open class DerivedQueryTest : ExposedSpringDataTestBase() {
         seed()
         assertEquals(listOf("Carla", "Dan"), repository.deleteByAgeGreaterThanEqual(35).names())
         assertEquals(listOf("Ann", "Bob"), repository.findAll().names())
+    }
+
+    @Test
+    fun testDeleteReturningMoreThanOneThousandEntitiesUsesChunks() {
+        repository.saveAll((0 until 1001).map { Customer(name = "Customer$it", email = "customer$it@x.io") })
+        val deleteStatements = mutableListOf<String>()
+        TransactionManager.current().addLogger(
+            object : SqlLogger {
+                override fun log(context: StatementContext, transaction: Transaction) {
+                    if (context.statement.type == StatementType.DELETE) deleteStatements += context.sql(transaction)
+                }
+            }
+        )
+
+        val deleted = repository.deleteByAgeGreaterThanEqual(0)
+
+        assertEquals(1001, deleted.size)
+        assertEquals(2, deleteStatements.size)
     }
 
     @Test

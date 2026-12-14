@@ -21,6 +21,8 @@ import org.springframework.data.support.PageableExecutionUtils
 import org.springframework.transaction.annotation.Transactional
 import java.util.*
 
+internal const val IN_LIST_CHUNK_SIZE = 1000
+
 @Suppress("UNCHECKED_CAST")
 @Transactional(readOnly = true)
 internal open class SimpleExposedRepository<T : Any, ID : Any>(
@@ -202,8 +204,4 @@ internal open class SimpleExposedRepository<T : Any, ID : Any>(
 
     private fun Query.toEntities(): List<T> = map(entityConverter::convert)
 
-    private companion object {
-        // Oracle allows at most 1000 values in an IN list
-        const val IN_LIST_CHUNK_SIZE = 1000
-    }
 }
