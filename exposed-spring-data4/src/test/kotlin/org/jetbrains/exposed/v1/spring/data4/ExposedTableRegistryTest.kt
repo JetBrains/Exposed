@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.ApplicationContext
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Configuration
@@ -186,35 +187,27 @@ class ExposedTableRegistryMultiSourceTest {
     }
 }
 
-/** A registry bean defined by the application is kept and used by the repositories. */
-@SpringJUnitConfig(ExposedTableRegistryCustomBeanTest.CustomRegistryConfiguration::class)
-class ExposedTableRegistryCustomBeanTest {
-    @Autowired
-    lateinit var context: ApplicationContext
-
+/** The bean name of the table registry is reserved. Another bean with this name stops the registration of the repositories. */
+class ExposedTableRegistryReservedNameTest {
     @Test
-    fun testCustomRegistryBeanIsKept() {
-        val registry = context.getBean(ExposedRepositoryConfigExtension.TABLE_REGISTRY_BEAN_NAME, ExposedTableRegistry::class.java)
-        assertSame(CUSTOM, registry)
-        val factoryBean = context.getBeansOfType(ExposedRepositoryFactoryBean::class.java).values.single()
-        assertSame(CUSTOM, factoryBean.tables)
+    fun testOtherBeanWithTheRegistryNameIsRejected() {
+        val error = assertThrows<Exception> { AnnotationConfigApplicationContext(ReservedNameConfiguration::class.java).close() }
+
+        val messages = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }.toList()
+        assertTrue(messages.any { "'exposedTableRegistry' is reserved" in it && "otherBean" in it }) { messages.toString() }
     }
 
     @Configuration
     @EnableExposedRepositories(
-        basePackageClasses = [ExposedTableRegistryCustomBeanTest::class],
+        basePackageClasses = [ExposedTableRegistryReservedNameTest::class],
         considerNestedRepositories = true,
-        includeFilters = [ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = [CustomRegistryRepository::class])],
+        includeFilters = [ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = [ReservedNameRepository::class])],
     )
-    open class CustomRegistryConfiguration : ExposedTableRegistryMultiSourceTest.Beans() {
-        @Bean(ExposedRepositoryConfigExtension.TABLE_REGISTRY_BEAN_NAME)
-        internal open fun exposedTableRegistry(): ExposedTableRegistry = CUSTOM
+    open class ReservedNameConfiguration : ExposedTableRegistryMultiSourceTest.Beans() {
+        @Bean("exposedTableRegistry")
+        open fun otherBean(): String = "not a table registry"
     }
 
     @ExposedRepository(table = Customers::class)
-    interface CustomRegistryRepository : ExposedCrudRepository<Customer, Long>
-
-    companion object {
-        internal val CUSTOM = ExposedTableRegistry(listOf(Customers))
-    }
+    interface ReservedNameRepository : ExposedCrudRepository<Customer, Long>
 }

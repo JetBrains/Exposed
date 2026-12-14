@@ -119,7 +119,6 @@ public final class org/jetbrains/exposed/v1/spring/data4/query/QueryKt {
 public final class org/jetbrains/exposed/v1/spring/data4/repository/ExposedRepositoryConfigExtension : org/springframework/data/repository/config/RepositoryConfigurationExtensionSupport {
 	public static final field Companion Lorg/jetbrains/exposed/v1/spring/data4/repository/ExposedRepositoryConfigExtension$Companion;
 	public static final field MAPPING_CONTEXT_BEAN_NAME Ljava/lang/String;
-	public static final field TABLE_REGISTRY_BEAN_NAME Ljava/lang/String;
 	public fun <init> ()V
 	public fun getModuleIdentifier ()Ljava/lang/String;
 	public fun getModuleName ()Ljava/lang/String;

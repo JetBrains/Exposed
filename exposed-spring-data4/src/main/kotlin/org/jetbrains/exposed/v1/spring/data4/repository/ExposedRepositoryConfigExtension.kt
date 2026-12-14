@@ -56,7 +56,8 @@ class ExposedRepositoryConfigExtension : RepositoryConfigurationExtensionSupport
      *
      * This runs once per configuration source (each `@EnableExposedRepositories`). The table registry holds the table objects
      * found in the base packages of all sources: a later source adds its packages to the registry registered by an earlier one.
-     * A table registry bean defined by the application is kept as it is.
+     *
+     * @throws IllegalStateException if another bean definition has the bean name of the table registry
      */
     override fun registerBeansForRoot(registry: BeanDefinitionRegistry, configurationSource: RepositoryConfigurationSource) {
         super.registerBeansForRoot(registry, configurationSource)
@@ -74,7 +75,10 @@ class ExposedRepositoryConfigExtension : RepositoryConfigurationExtensionSupport
             return
         }
         val existing = registry.getBeanDefinition(TABLE_REGISTRY_BEAN_NAME)
-        if (existing.beanClassName != ExposedTableRegistryFactoryBean::class.java.name) return
+        check(existing.beanClassName == ExposedTableRegistryFactoryBean::class.java.name) {
+            "The bean name '$TABLE_REGISTRY_BEAN_NAME' is reserved for the table registry of the Exposed repositories. " +
+                "Rename the other bean with this name: $existing"
+        }
         val arguments = existing.constructorArgumentValues
         val registered = arguments.getIndexedArgumentValue(0, List::class.java)?.value as? List<*> ?: emptyList<Any>()
         arguments.addIndexedArgumentValue(0, (registered.filterIsInstance<String>() + basePackages).distinct())
@@ -82,6 +86,6 @@ class ExposedRepositoryConfigExtension : RepositoryConfigurationExtensionSupport
 
     companion object {
         const val MAPPING_CONTEXT_BEAN_NAME = "exposedMappingContext"
-        const val TABLE_REGISTRY_BEAN_NAME = "exposedTableRegistry"
+        internal const val TABLE_REGISTRY_BEAN_NAME = "exposedTableRegistry"
     }
 }
