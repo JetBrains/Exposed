@@ -165,13 +165,10 @@ internal class InterfaceConverter<R : Any>(
         factory.createProjection(type, propertyColumns.mapValues { (_, column) -> row[column].unwrapEntityId() })
 }
 
+/** Checks JVM type assignability; Kotlin nullability is intentionally left to database constraints and runtime conversion. */
 private fun EntityMetadata<*, *>.requireAssignable(owner: String?, name: String, target: KType) {
     val source = checkNotNull(propertyType(name)) { "No entity property '$name' for $owner.$name" }
     require(source.jvmErasure.isSubclassOf(target.jvmErasure)) {
         "$owner.$name has type $target, but the entity property has type $source"
     }
-    // Discuss if we want to enfore strict nullability
-//    require(target.isMarkedNullable || !source.isMarkedNullable) {
-//        "$owner.$name is not nullable, but the entity property $name is ($source)"
-//    }
 }
