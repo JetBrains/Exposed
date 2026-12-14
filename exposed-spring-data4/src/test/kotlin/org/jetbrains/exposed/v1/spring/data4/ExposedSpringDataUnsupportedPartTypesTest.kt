@@ -1,5 +1,8 @@
 package org.jetbrains.exposed.v1.spring.data4
 
+import org.jetbrains.exposed.v1.core.dao.id.CompositeID
+import org.jetbrains.exposed.v1.core.dao.id.CompositeIdTable
+import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
 import org.jetbrains.exposed.v1.spring.data4.repository.ExposedRepositoryFactory
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -49,6 +52,20 @@ class ExposedSpringDataUnsupportedPartTypesTest {
         val exception = assertThrows<Exception> { ExposedRepositoryFactory().getRepository(QueryAnnotatedRepository::class.java) }
         val messages = generateSequence<Throwable>(exception) { it.cause }.mapNotNull { it.message }.toList()
         assertTrue(messages.any { "Query-annotated methods are not supported" in it }) { "Expected a query annotation error, got $messages" }
+    }
+
+    @Test
+    fun testNonObjectTableFailsAtCreationWithClearError() {
+        val exception = assertThrows<Exception> { ExposedRepositoryFactory().getRepository(NonObjectTableRepository::class.java) }
+        val messages = generateSequence<Throwable>(exception) { it.cause }.mapNotNull { it.message }.toList()
+        assertTrue(messages.any { "NonObjectTable must be an object" in it }) { "Expected an object-table error, got $messages" }
+    }
+
+    @Test
+    fun testCompositeIdTableFailsAtCreationWithClearError() {
+        val exception = assertThrows<Exception> { ExposedRepositoryFactory().getRepository(CompositeTableRepository::class.java) }
+        val messages = generateSequence<Throwable>(exception) { it.cause }.mapNotNull { it.message }.toList()
+        assertTrue(messages.any { "CompositeIdTable is not supported" in it }) { "Expected a composite-id error, got $messages" }
     }
 
     @Retention(AnnotationRetention.RUNTIME)
@@ -104,4 +121,16 @@ class ExposedSpringDataUnsupportedPartTypesTest {
         @UnsupportedQuery
         fun findByName(name: String): Customer?
     }
+
+    @ExposedRepository(table = NonObjectTable::class)
+    interface NonObjectTableRepository : ExposedCrudRepository<Customer, Long>
+
+    class NonObjectTable(name: String) : LongIdTable(name)
+
+    object CompositeTable : CompositeIdTable("composite")
+
+    data class CompositeItem(val id: CompositeID?, val name: String)
+
+    @ExposedRepository(table = CompositeTable::class)
+    interface CompositeTableRepository : ExposedCrudRepository<CompositeItem, CompositeID>
 }

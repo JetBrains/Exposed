@@ -1,5 +1,6 @@
 package org.jetbrains.exposed.v1.spring.data4.repository
 
+import org.jetbrains.exposed.v1.core.dao.id.CompositeIdTable
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.spring.data4.ExposedRepository
 import org.jetbrains.exposed.v1.spring.data4.event.EntityLifecycle
@@ -76,6 +77,10 @@ internal class ExposedRepositoryFactory(
         val annotation = checkNotNull(metadata.repositoryInterface.getAnnotation(ExposedRepository::class.java)) {
             "@ExposedRepository not found on ${metadata.repositoryInterface.name}"
         }
-        return checkNotNull(annotation.table.objectInstance) { "${annotation.table} must be an object" } as IdTable<Any>
+        val table = checkNotNull(annotation.table.objectInstance) { "${annotation.table.qualifiedName} must be an object" }
+        require(table !is CompositeIdTable) {
+            "CompositeIdTable is not supported by Exposed repositories: ${annotation.table.qualifiedName}"
+        }
+        return table as IdTable<Any>
     }
 }
