@@ -5,6 +5,7 @@ import org.h2.jdbcx.JdbcDataSource
 import org.jetbrains.exposed.v1.core.SqlLogger
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
+import org.jetbrains.exposed.v1.core.statements.Statement
 import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.javatime.timestamp
@@ -97,6 +98,23 @@ abstract class ExposedSpringDataTestBase {
         } finally {
             capturing = false
         }
+        return statements
+    }
+
+    /**
+     * Runs [block] and returns the statement of every execution in the current (test) transaction.
+     * A batch statement appears once per batched row, as the same instance.
+     */
+    protected fun captureStatements(block: () -> Unit): List<Statement<*>> {
+        val statements = mutableListOf<Statement<*>>()
+        TransactionManager.current().addLogger(
+            object : SqlLogger {
+                override fun log(context: StatementContext, transaction: Transaction) {
+                    statements += context.statement
+                }
+            }
+        )
+        block()
         return statements
     }
 

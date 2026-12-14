@@ -11,9 +11,9 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isAutoInc
 import org.jetbrains.exposed.v1.core.isNull
-import org.jetbrains.exposed.v1.core.statements.InsertStatement
 import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
 import org.jetbrains.exposed.v1.jdbc.Query
+import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
@@ -197,25 +197,52 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         // Orphan removal comes first, because a new row can have the unique values of a row that it replaces.
         // Only the rows themselves are deleted, the rows they own follow the ON DELETE rule of their foreign key.
         deleteRows(identity, (existingByKey.keys - desiredKeys.toSet()).toList())
-        val savedElements = ArrayList<Any>(desired.size)
-        desired.forEachIndexed { index, (element, values) ->
+        val missing = desired.indices.filterNot { index ->
+            val values = desired[index].second
             val key = desiredKeys[index]
             val row = existingByKey[key]
             val written = values.filterKeys { it !in identity }
-            val stored = key.none { it == null } && when {
+            key.none { it == null } && when {
                 // the loaded row has the same values, so there is nothing to write
                 row != null && written.all { (column, value) -> sameValue(value, row[column]) } -> true
                 written.isEmpty() -> false
                 // also a row with this key that is not loaded: it has an assigned key, or it is a row of another parent
                 else -> table.update({ matches(identity, key) }) { it.fill(written) } > 0
             }
-            val inserted: InsertStatement<*>? = if (stored) null else table.insert { it.fill(values) }
-            val savedElement = withGeneratedId(element, inserted)
-            savedElements += syncCollections(savedElement, isNew = inserted != null) { column ->
-                values[column] ?: row?.getOrNull(column) ?: inserted?.let { runCatching { it[column] }.getOrNull() }
+        }
+        val inserted = missing.zip(insertRows(missing.map { desired[it].second })).toMap()
+        return desired.mapIndexed { index, (element, values) ->
+            val returned = inserted[index]
+            val row = existingByKey[desiredKeys[index]]
+            syncCollections(withGeneratedId(element, returned), isNew = returned != null) { column ->
+                values[column] ?: row?.getOrNull(column) ?: returned?.invoke(column)
             }
         }
-        return savedElements
+    }
+
+    /**
+     * Inserts [rows] in their order and gives, for each of them, the values that its statement returns (for example a generated id).
+     * Successive rows that write the same columns go into one batch insert.
+     */
+    private fun insertRows(rows: List<Map<Column<Any?>, Any?>>): List<(Column<*>) -> Any?> {
+        val results = ArrayList<(Column<*>) -> Any?>(rows.size)
+        var start = 0
+        while (start < rows.size) {
+            val columns = writtenColumns(rows[start])
+            var end = start + 1
+            while (end < rows.size && writtenColumns(rows[end]) == columns) end++
+            val batch = rows.subList(start, end)
+            if (batch.size == 1) {
+                val statement = table.insert { it.fill(batch.single()) }
+                results += { column -> runCatching { statement[column] }.getOrNull() }
+            } else {
+                val returned = table.batchInsert(batch, shouldReturnGeneratedValues = true) { fill(it) }
+                check(returned.size == batch.size) { "Batch insert into ${table.tableName} returned ${returned.size} rows for ${batch.size} rows" }
+                returned.forEach { row -> results += { column -> row.getOrNull(column) } }
+            }
+            start = end
+        }
+        return results
     }
 
     /** Deletes the rows with the [keys], the values of the [identity] columns: with one statement for a single column. */
@@ -244,32 +271,35 @@ internal class AggregateWriter(private val table: Table, private val type: Class
             val have = existingCounts[values] ?: 0
             val wanted = desiredByTuple[values].orEmpty()
             when {
-                wanted.size > have -> wanted.drop(have).forEach { row -> table.insert { it.fill(row) } }
+                wanted.size > have -> insertRows(wanted.drop(have))
                 wanted.size < have -> {
                     // identical rows can't be told apart, so all of them are deleted and the wanted number inserted again
                     table.deleteWhere { matches(compared, values) }
-                    wanted.forEach { row -> table.insert { it.fill(row) } }
+                    insertRows(wanted)
                 }
             }
         }
         return desired.map { it.first }
     }
 
+    /** [element] with the id that the insert statement returned (see [returned]), if the id is generated. */
     @Suppress("UNCHECKED_CAST")
-    private fun withGeneratedId(element: Any, inserted: InsertStatement<*>?): Any {
+    private fun withGeneratedId(element: Any, returned: ((Column<*>) -> Any?)?): Any {
         val idTable = table as? IdTable<Any> ?: return element
         val idProperty = entity.idProperty ?: return element
-        val entityId = inserted?.let { runCatching { it[idTable.id] }.getOrNull() } ?: return element
+        val entityId = returned?.invoke(idTable.id) as? EntityID<*> ?: return element
         val idValue = if (EntityID::class.java.isAssignableFrom(idProperty.type)) entityId else entityId.value
         return mappings.resolver(idTable, type).metadata.withValue(element, idProperty.name, idValue)
     }
 
     private fun UpdateBuilder<*>.fill(values: Map<Column<Any?>, Any?>) {
-        values.forEach { (column, value) ->
-            // leave generated and default values to the database
-            if (value != null || column.columnType.nullable && !column.columnType.isAutoInc) this[column] = value
-        }
+        values.forEach { (column, value) -> if (isWritten(column, value)) this[column] = value }
     }
+
+    private fun writtenColumns(values: Map<Column<Any?>, Any?>): Set<Column<Any?>> = values.filter { (column, value) -> isWritten(column, value) }.keys
+
+    // a null for a column that is generated or not nullable is not written, so the database sets the generated or default value
+    private fun isWritten(column: Column<*>, value: Any?): Boolean = value != null || column.columnType.nullable && !column.columnType.isAutoInc
 
     private companion object {
         val ENTITY_ONLY_ANNOTATIONS: List<Class<out Annotation>> = listOf(

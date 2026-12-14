@@ -4,6 +4,7 @@ import org.jetbrains.exposed.v1.core.ReferenceOption
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
+import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
@@ -270,6 +271,23 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
         assertEquals(listOf("INSERT PURCHASES", "INSERT PURCHASE_LINES", "INSERT PURCHASE_NOTES"), statements.map(::statementAndTable)) {
             statements.joinToString("\n")
         }
+    }
+
+    @Test
+    fun testSaveInsertsTheNewOwnedRowsOfATableInOneBatch() {
+        val saved = purchases.save(purchase("first", buyer("Ann"), PurchaseLine(article = "Pen", quantity = 1)))
+        val added = listOf(PurchaseLine(article = "Pad", quantity = 2), PurchaseLine(article = "Ink", quantity = 3))
+
+        lateinit var changed: Purchase
+        val statements = captureStatements { changed = purchases.save(saved.copy(lines = saved.lines + added)) }
+
+        // the logger is called once per batched row, so statements are told apart by instance
+        val inserts = statements.filter { it.type == StatementType.INSERT }
+        assertEquals(2, inserts.size)
+        assertEquals(1, inserts.distinct().size) { "Expected one batch insert, got $inserts" }
+        // the generated ids are set, in the order of the collection
+        assertEquals(listOf("Pen", "Pad", "Ink"), changed.lines.map { it.article })
+        assertEquals(changed, purchases.findById(saved.id!!).get())
     }
 
     /** The kind of the statement [sql] and its table, for example `UPDATE PURCHASES`. */
