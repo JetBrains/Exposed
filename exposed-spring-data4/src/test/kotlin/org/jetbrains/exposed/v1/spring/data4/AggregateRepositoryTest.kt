@@ -333,6 +333,25 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
     }
 
     @Test
+    fun testSaveDeletesOnlyTheSurplusOfIdenticalOwnedRows() {
+        SchemaUtils.create(Checklists, ChecklistSteps, StepComments)
+        val checklists = ExposedRepositoryFactory(tables = ExposedTableRegistry(listOf(ChecklistSteps))).getRepository(ChecklistRepository::class.java)
+        val saved = checklists.save(Checklist(name = "launch", steps = listOf(Step("wait"), Step("wait"), Step("go"))))
+        val (firstWait, _, go) = ChecklistSteps.selectAll().orderBy(ChecklistSteps.id).map { it[ChecklistSteps.id] }
+        StepComments.insert {
+            it[step] = firstWait
+            it[text] = "why?"
+        }
+
+        checklists.save(saved.copy(steps = listOf(Step("wait"), Step("go"))))
+
+        // Step does not map the id of its row. The kept rows are not deleted and inserted again, so they keep their id and the rows that reference them
+        assertEquals(listOf(firstWait, go), ChecklistSteps.selectAll().orderBy(ChecklistSteps.id).map { it[ChecklistSteps.id] })
+        assertEquals(1, StepComments.selectAll().count())
+        SchemaUtils.drop(StepComments, ChecklistSteps, Checklists)
+    }
+
+    @Test
     fun testDeleteDeletesOwnedRows() {
         val first = purchases.save(purchase("first", buyer("Ann"), PurchaseLine(article = "Pen", quantity = 1)).copy(notes = listOf(PurchaseNote("x"))))
         val second = purchases.save(purchase("second", first.buyer, PurchaseLine(article = "Pad", quantity = 1)))
@@ -515,6 +534,29 @@ open class AggregateRepositoryTest : ExposedSpringDataTestBase() {
 
     @ExposedRepository(table = Purchases::class)
     interface PlainPurchaseRepository : ExposedCrudRepository<Purchase, Long>
+
+    object Checklists : LongIdTable("checklists") {
+        val name = varchar("name", 255)
+    }
+
+    object ChecklistSteps : LongIdTable("checklist_steps") {
+        val checklist = reference("checklist_id", Checklists, onDelete = ReferenceOption.CASCADE)
+        val text = varchar("text", 255)
+    }
+
+    /** References a step, so the deletion of a step row is visible. */
+    object StepComments : LongIdTable("step_comments") {
+        val step = reference("step_id", ChecklistSteps, onDelete = ReferenceOption.CASCADE)
+        val text = varchar("text", 255)
+    }
+
+    /** Has no property for the id of its row, so its rows are matched by their values. */
+    data class Step(val text: String)
+
+    data class Checklist(val id: Long? = null, val name: String, val steps: List<Step> = emptyList())
+
+    @ExposedRepository(table = Checklists::class)
+    interface ChecklistRepository : ExposedCrudRepository<Checklist, Long>
 
     object Baskets : LongIdTable("baskets") {
         val name = varchar("name", 255)

@@ -46,9 +46,12 @@ import kotlin.reflect.jvm.jvmErasure
  * The repository writes that row on every save, so its version check covers the owned rows.
  * Entity callbacks, lifecycle events and auditing run only for the entity of a repository, so auditing annotations are rejected as well.
  *
- * Rows are matched by the primary key of their table, if the type maps all of its columns: rows that are no longer in the collection are
- * deleted, missing rows inserted, and existing rows updated if one of their values changed, so rows keep their identity. Without such a key, rows are matched by all their
- * values: only rows that aren't in the collection any more are deleted, and only new values inserted.
+ * How the rows of an owned collection are matched with its elements:
+ *
+ * - The element type maps all primary key columns of the table: by key. Rows that are no longer in the collection are deleted,
+ *   missing rows are inserted, and a row is updated if one of its values changed. Rows keep their identity.
+ * - Otherwise: by all their values. Surplus rows are deleted and missing rows are inserted. If the table has no primary key,
+ *   rows with the same values can't be told apart. All of them are deleted and the wanted number is inserted again.
  */
 internal class AggregateWriter(private val table: Table, private val type: Class<*>, private val mappings: ExposedMappings) {
     private val entity = mappings.persistentEntity(type)
@@ -265,20 +268,26 @@ internal class AggregateWriter(private val table: Table, private val type: Class
         }
         val compared = (columns.values + foreignKey).distinct()
         fun tuple(values: (Column<*>) -> Any?) = compared.map { values(it).unwrapEntityId() }
-        val existingCounts = existing.groupingBy { row -> tuple { row[it] } }.eachCount()
+        val existingByTuple = existing.groupBy { row -> tuple { row[it] } }
         val desiredByTuple = desired.map { it.second }.groupBy { values -> tuple { values[it] } }
-        (existingCounts.keys + desiredByTuple.keys).forEach { values ->
-            val have = existingCounts[values] ?: 0
+        val key = table.primaryKey?.columns?.toList()
+        val surplus = ArrayList<ResultRow>()
+        val missing = ArrayList<Map<Column<Any?>, Any?>>()
+        (existingByTuple.keys + desiredByTuple.keys).forEach { values ->
+            val have = existingByTuple[values].orEmpty()
             val wanted = desiredByTuple[values].orEmpty()
             when {
-                wanted.size > have -> insertRows(wanted.drop(have))
-                wanted.size < have -> {
-                    // identical rows can't be told apart, so all of them are deleted and the wanted number inserted again
+                wanted.size > have.size -> missing += wanted.drop(have.size)
+                wanted.size < have.size && key != null -> surplus += have.drop(wanted.size)
+                wanted.size < have.size -> {
+                    // without a primary key identical rows can't be told apart, so all of them are deleted and the wanted number inserted again
                     table.deleteWhere { matches(compared, values) }
-                    insertRows(wanted)
+                    missing += wanted
                 }
             }
         }
+        if (key != null) deleteRows(key, surplus.map { row -> key.map { row[it].unwrapEntityId() } })
+        insertRows(missing)
         return desired.map { it.first }
     }
 
