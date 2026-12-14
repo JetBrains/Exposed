@@ -6,7 +6,6 @@ import org.jetbrains.exposed.v1.spring.data4.ExposedCrudRepository
 import org.jetbrains.exposed.v1.spring.data4.ExposedRepository
 import org.jetbrains.exposed.v1.spring.data4.auditing.EnableExposedAuditing
 import org.jetbrains.exposed.v1.spring.data4.auditing.ExposedAuditingCallback
-import org.jetbrains.exposed.v1.spring.data4.auditing.ExposedAuditingRegistrar
 import org.jetbrains.exposed.v1.spring.data4.event.AfterConvertCallback
 import org.jetbrains.exposed.v1.spring.data4.event.AfterDeleteCallback
 import org.jetbrains.exposed.v1.spring.data4.event.AfterSaveCallback
@@ -14,8 +13,6 @@ import org.jetbrains.exposed.v1.spring.data4.event.BeforeConvertCallback
 import org.jetbrains.exposed.v1.spring.data4.event.BeforeDeleteCallback
 import org.jetbrains.exposed.v1.spring.data4.event.BeforeSaveCallback
 import org.jetbrains.exposed.v1.spring.data4.mapping.ExposedMappingContext
-import org.jetbrains.exposed.v1.spring.data4.repository.ExposedRepositoriesRegistrar
-import org.jetbrains.exposed.v1.spring.data4.repository.ExposedRepositoryConfigExtension
 import org.jetbrains.exposed.v1.spring.data4.repository.ExposedRepositoryFactoryBean
 import org.jetbrains.exposed.v1.spring.data4.repository.SimpleExposedRepository
 import org.springframework.aot.hint.MemberCategory
@@ -38,18 +35,12 @@ internal class ExposedSpringDataRuntimeHints : RuntimeHintsRegistrar {
             ExposedMappingContext::class.java,
             ExposedAuditingCallback::class.java,
         )
-        val configuration = listOf(
-            ExposedRepositoriesRegistrar::class.java,
-            ExposedAuditingRegistrar::class.java,
-            ExposedRepositoryConfigExtension::class.java,
-            ExposedRepositoryRegistrationAotProcessor::class.java,
-        )
-        (beans + configuration).forEach {
+        beans.forEach {
             reflection.registerType(it, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS, MemberCategory.INVOKE_PUBLIC_METHODS)
+            // Spring Data reads the bean properties of Kotlin classes with kotlin-reflect (KotlinBeanInfoFactory) when it applies the
+            // property values of their bean definitions, which resolves all types of their hierarchy by name
+            hints.registerTypesResolvedByKotlinReflect(it)
         }
-        // Spring Data reads the bean properties of Kotlin classes with kotlin-reflect (KotlinBeanInfoFactory) when it applies the
-        // property values of their bean definitions, which resolves all types of their hierarchy by name
-        beans.forEach { hints.registerTypesResolvedByKotlinReflect(it) }
 
         // repository methods are invoked reflectively on the base implementation
         reflection.registerType(SimpleExposedRepository::class.java, MemberCategory.INVOKE_DECLARED_CONSTRUCTORS, MemberCategory.INVOKE_PUBLIC_METHODS)
