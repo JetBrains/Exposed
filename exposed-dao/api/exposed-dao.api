@@ -162,6 +162,7 @@ public abstract class org/jetbrains/exposed/v1/dao/EntityClass {
 	public static synthetic fun reload$default (Lorg/jetbrains/exposed/v1/dao/EntityClass;Lorg/jetbrains/exposed/v1/dao/Entity;ZILjava/lang/Object;)Lorg/jetbrains/exposed/v1/dao/Entity;
 	public final fun removeFromCache (Lorg/jetbrains/exposed/v1/dao/Entity;)V
 	public fun searchQuery (Lorg/jetbrains/exposed/v1/core/Op;)Lorg/jetbrains/exposed/v1/jdbc/Query;
+	public final fun testCache (Ljava/lang/Object;)Lorg/jetbrains/exposed/v1/dao/Entity;
 	public final fun testCache (Lkotlin/jvm/functions/Function1;)Lkotlin/sequences/Sequence;
 	public final fun testCache (Lorg/jetbrains/exposed/v1/core/dao/id/EntityID;)Lorg/jetbrains/exposed/v1/dao/Entity;
 	public final fun transform (Lorg/jetbrains/exposed/v1/core/Column;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Lorg/jetbrains/exposed/v1/dao/EntityFieldWithTransform;
