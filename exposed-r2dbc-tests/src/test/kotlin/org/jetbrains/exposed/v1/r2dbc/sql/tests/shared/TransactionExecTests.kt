@@ -9,6 +9,7 @@ import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.autoIncColumnType
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.core.statements.InsertStatement
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.statements.buildStatement
 import org.jetbrains.exposed.v1.core.upperCase
@@ -29,6 +30,7 @@ import org.jetbrains.exposed.v1.r2dbc.tests.getString
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEquals
 import org.junit.jupiter.api.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -151,6 +153,33 @@ class TransactionExecTests : R2dbcDatabaseTestsBase() {
                 row.getString(title)
             }?.singleOrNull()
             assertNull(nullTransformResult)
+        }
+    }
+
+    object NullabilityTable : Table("exec_nullability_table") {
+        val id = integer("id").autoIncrement()
+        val amount = integer("amount")
+        override val primaryKey = PrimaryKey(id)
+    }
+
+    /* #2142 exec() with args using real column types must not make those columns nullable */
+    @Test
+    fun testExecWithColumnTypeArgsDoesNotChangeColumnNullability() {
+        withTables(NullabilityTable) {
+            val statement = InsertStatement<Number>(NullabilityTable).apply {
+                this[NullabilityTable.id] = 100
+                this[NullabilityTable.amount] = 1
+            }
+            exec(statement.prepareSQL(this), statement.arguments().first())
+
+            assertFalse(NullabilityTable.id.columnType.nullable)
+            assertFalse(NullabilityTable.amount.columnType.nullable)
+
+            // would try to insert NULL for the id if the column had been made nullable
+            NullabilityTable.insert {
+                it[amount] = 2
+            }
+            assertEquals(2L, NullabilityTable.selectAll().count())
         }
     }
 
