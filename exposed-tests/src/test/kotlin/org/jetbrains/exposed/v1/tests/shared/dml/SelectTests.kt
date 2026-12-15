@@ -610,10 +610,10 @@ class SelectTests : DatabaseTestsBase() {
             val originalSql = query.prepareSQL(this, false)
 
             val commentedFrontSql = query.comment(text).prepareSQL(this, false)
-            assertEquals("/*$text*/ $originalSql", commentedFrontSql)
+            assertEquals("/* $text */ $originalSql", commentedFrontSql)
 
             val commentedTwiceSql = query.comment(text, AbstractQuery.CommentPosition.BACK).prepareSQL(this, false)
-            assertEquals("/*$text*/ $originalSql /*$text*/", commentedTwiceSql)
+            assertEquals("/* $text */ $originalSql /* $text */", commentedTwiceSql)
 
             expectException<IllegalStateException> { // comment already exists at start of query
                 query.comment("Testing").toList()
@@ -623,7 +623,7 @@ class SelectTests : DatabaseTestsBase() {
                 .adjustComments(AbstractQuery.CommentPosition.FRONT) // not setting new content removes comment at that position
                 .adjustComments(AbstractQuery.CommentPosition.BACK, updatedText)
                 .prepareSQL(this, false)
-            assertEquals("$originalSql /*$updatedText*/", commentedBackSql)
+            assertEquals("$originalSql /* $updatedText */", commentedBackSql)
 
             assertEquals(originalQuery.count(), originalQuery.comment(text).count())
             assertEquals(originalQuery.count(), originalQuery.comment(text, AbstractQuery.CommentPosition.BACK).count())

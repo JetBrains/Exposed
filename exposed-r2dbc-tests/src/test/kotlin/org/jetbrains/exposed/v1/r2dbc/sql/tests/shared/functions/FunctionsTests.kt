@@ -404,6 +404,26 @@ class FunctionsTests : R2dbcDatabaseTestsBase() {
         }
     }
 
+    /* EXPOSED-1120 */
+    @Test
+    fun testConcatTreatsBackslashQuoteAsData() {
+        withCitiesAndUsers { cities, _, _ ->
+            // on MySQL/MariaDB a backslash also escapes a quote in a string literal, so an unescaped \' would
+            // close the literal and run the rest of the value as SQL (here: a subquery reading another table)
+            val payload = "\\', (SELECT CONCAT(id, name) FROM Users LIMIT 1)) -- "
+
+            val concatField = stringLiteral("a") + payload
+            assertEquals("a" + payload, cities.select(concatField).first()[concatField])
+
+            val concatField2 = payload plus stringLiteral("b")
+            assertEquals(payload + "b", cities.select(concatField2).first()[concatField2])
+
+            // both strings inlined, so neither binding nor escaping may let the payload break out
+            val concatField3 = concat(stringLiteral("a"), stringLiteral(payload))
+            assertEquals("a" + payload, cities.select(concatField3).first()[concatField3])
+        }
+    }
+
     @Test
     fun testRandomFunction01() {
         val t = DMLTestsData.Cities
