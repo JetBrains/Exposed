@@ -151,6 +151,7 @@ internal suspend fun <T, S : Statement<T>> SuspendExecutable<T, S>.executeIn(
     }
 
     transaction.currentStatement = statement
+    R2dbcTransaction.globalInterceptors.forEach { it.afterStatementPrepared(transaction, statement) }
     transaction.interceptors.forEach { it.afterStatementPrepared(transaction, statement) }
     val result = try {
         statement.executeInternal(transaction)

@@ -148,6 +148,7 @@ internal fun <T, S : Statement<T>> BlockingExecutable<T, S>.executeIn(
     }
 
     transaction.currentStatement = statement
+    JdbcTransaction.globalInterceptors.forEach { it.afterStatementPrepared(transaction, statement) }
     transaction.interceptors.forEach { it.afterStatementPrepared(transaction, statement) }
     val result = try {
         statement.executeInternal(transaction)

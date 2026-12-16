@@ -2,9 +2,11 @@ package org.jetbrains.exposed.v1.tests.shared
 
 import nl.altindag.log.LogCaptor
 import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.core.statements.GlobalStatementInterceptor
 import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.core.statements.StatementType
+import org.jetbrains.exposed.v1.core.statements.api.PreparedStatementApi
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -66,6 +68,38 @@ private class CommitDataInterceptor : StatementInterceptor {
     }
 
     data class DebugStats(val count: Int)
+}
+
+private class ExecutionTrackingGlobalInterceptor(
+    private val callSequence: MutableList<String>
+) : GlobalStatementInterceptor {
+    var trackedTransaction: Transaction? = null
+    var beforeExecutionCount = 0
+    var afterStatementPreparedCount = 0
+    var afterExecutionCount = 0
+
+    override fun beforeExecution(transaction: Transaction, context: StatementContext) {
+        if (transaction === trackedTransaction) beforeExecutionCount++
+    }
+
+    override fun afterStatementPrepared(transaction: Transaction, preparedStatement: PreparedStatementApi) {
+        if (transaction === trackedTransaction) {
+            afterStatementPreparedCount++
+            callSequence.add("global")
+        }
+    }
+
+    override fun afterExecution(transaction: Transaction, contexts: List<StatementContext>, executedStatement: PreparedStatementApi) {
+        if (transaction === trackedTransaction) afterExecutionCount++
+    }
+}
+
+private class PreparedOrderTransactionInterceptor(
+    private val callSequence: MutableList<String>
+) : StatementInterceptor {
+    override fun afterStatementPrepared(transaction: Transaction, preparedStatement: PreparedStatementApi) {
+        callSequence.add("transaction")
+    }
 }
 
 class StatementInterceptorTests : DatabaseTestsBase() {
@@ -334,6 +368,36 @@ class StatementInterceptorTests : DatabaseTestsBase() {
             unregisterInterceptor(testCommitInterceptor).also {
                 assertTrue(it)
             }
+        }
+
+        TransactionManager.closeAndUnregister(db)
+    }
+
+    @Test
+    fun testGlobalInterceptorReceivesAllExecutionCallbacks() {
+        Assumptions.assumeTrue { TestDB.H2_V2 in TestDB.enabledDialects() }
+        val db = TestDB.H2_V2.connect()
+        val count = 3
+
+        val callSequence = mutableListOf<String>()
+        val globalInterceptor = ExecutionTrackingGlobalInterceptor(callSequence)
+        JdbcTransaction.globalInterceptors.add(globalInterceptor)
+        try {
+            transaction(db) {
+                globalInterceptor.trackedTransaction = this
+                registerInterceptor(PreparedOrderTransactionInterceptor(callSequence))
+
+                repeat(count) {
+                    exec("SELECT 1;")
+                }
+
+                assertEquals(count, globalInterceptor.beforeExecutionCount)
+                assertEquals(count, globalInterceptor.afterStatementPreparedCount)
+                assertEquals(count, globalInterceptor.afterExecutionCount)
+                assertEquals<List<String>>(List(count) { listOf("global", "transaction") }.flatten(), callSequence)
+            }
+        } finally {
+            JdbcTransaction.globalInterceptors.remove(globalInterceptor)
         }
 
         TransactionManager.closeAndUnregister(db)
