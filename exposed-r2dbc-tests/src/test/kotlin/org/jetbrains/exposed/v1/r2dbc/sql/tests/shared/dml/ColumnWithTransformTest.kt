@@ -8,11 +8,16 @@ import org.jetbrains.exposed.v1.core.ColumnTransformer
 import org.jetbrains.exposed.v1.core.ColumnWithTransform
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.TextColumnType
+import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
 import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.statements.StatementContext
+import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.core.statements.api.RowApi
+import org.jetbrains.exposed.v1.core.statements.expandArgs
+import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
 import org.jetbrains.exposed.v1.r2dbc.batchInsert
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.insertAndGetId
@@ -22,10 +27,13 @@ import org.jetbrains.exposed.v1.r2dbc.tests.TestDB
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEquals
 import org.jetbrains.exposed.v1.r2dbc.update
+import org.jetbrains.exposed.v1.r2dbc.upsert
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 class ColumnWithTransformTest : R2dbcDatabaseTestsBase() {
@@ -505,6 +513,109 @@ class ColumnWithTransformTest : R2dbcDatabaseTestsBase() {
             }
 
             assertEquals(TransformDataHolder(-1), tester.selectAll().first()[tester.value])
+        }
+    }
+
+    data class StringHolder(val value: String)
+
+    @Test
+    fun testTransformedVarcharValueIsQuotedInExpandedBatchInsert() {
+        val tester = object : Table("transform_literal_batch") {
+            val id = integer("id")
+            val name = varchar("name", 50).transform(wrap = { StringHolder(it) }, unwrap = { it.value })
+
+            override val primaryKey = PrimaryKey(id)
+        }
+
+        withExpandedSql(
+            tester,
+            statement = {
+                tester.batchInsert(listOf("O'Brien")) { value ->
+                    this[tester.id] = 1
+                    this[tester.name] = StringHolder(value)
+                }
+                assertEquals(StringHolder("O'Brien"), tester.selectAll().single()[tester.name])
+            },
+            check = { assertTrue(it.contains("'O''Brien'"), "transformed value was not rendered as a string literal: $it") }
+        )
+    }
+
+    @Test
+    fun testTransformedVarcharValueIsQuotedInExpandedUpsert() {
+        val tester = object : Table("transform_literal_upsert") {
+            val id = integer("id")
+            val name = varchar("name", 50)
+                .transform(wrap = { StringHolder(it) }, unwrap = { it.value })
+                .transform(wrap = { it.value }, unwrap = { StringHolder(it) })
+
+            override val primaryKey = PrimaryKey(id)
+        }
+
+        withExpandedSql(
+            tester,
+            statement = {
+                tester.upsert {
+                    it[tester.id] = 1
+                    it[tester.name] = "abc"
+                }
+                assertEquals("abc", tester.selectAll().single()[tester.name])
+            },
+            check = { assertTrue(it.contains("'abc'"), "nested transformed value was not rendered as a string literal: $it") }
+        )
+    }
+
+    @Test
+    fun testTransformedArrayValueIsRenderedAsArrayLiteral() {
+        val tester = object : Table("transform_literal_array") {
+            val id = integer("id")
+            val numbers = array<Int>("numbers").transform(wrap = { it.toSet() }, unwrap = { it.toList() })
+
+            override val primaryKey = PrimaryKey(id)
+        }
+        val arrayTypeUnsupportedDb = TestDB.ALL - (TestDB.ALL_POSTGRES + TestDB.H2_V2 + TestDB.H2_V2_PSQL).toSet()
+
+        withExpandedSql(
+            tester,
+            excludeSettings = arrayTypeUnsupportedDb,
+            statement = {
+                tester.batchInsert(listOf(setOf(1, 2, 3))) { value ->
+                    this[tester.id] = 1
+                    this[tester.numbers] = value
+                }
+                assertEquals(setOf(1, 2, 3), tester.selectAll().single()[tester.numbers])
+            },
+            check = {
+                assertTrue(it.contains("[1,2,3]"), "transformed array was not rendered as an array literal: $it")
+                assertFalse(it.contains("[Ljava"), "transformed array was rendered with Array.toString(): $it")
+            }
+        )
+    }
+
+    private fun withExpandedSql(
+        table: Table,
+        excludeSettings: Collection<TestDB> = emptyList(),
+        statement: suspend R2dbcTransaction.() -> Unit,
+        check: (String) -> Unit
+    ) {
+        val capture = object : StatementInterceptor {
+            val renderedStatements = mutableListOf<String>()
+
+            override fun beforeExecution(transaction: Transaction, context: StatementContext) {
+                renderedStatements += context.expandArgs(transaction)
+            }
+        }
+
+        withTables(excludeSettings = excludeSettings, table) {
+            capture.renderedStatements.clear()
+            registerInterceptor(capture)
+            statement()
+            unregisterInterceptor(capture)
+
+            val writes = capture.renderedStatements.filter {
+                it.contains(table.tableName, ignoreCase = true) && !it.startsWith("SELECT", ignoreCase = true)
+            }
+            assertTrue(writes.isNotEmpty(), "the write statement was not captured")
+            writes.forEach(check)
         }
     }
 }

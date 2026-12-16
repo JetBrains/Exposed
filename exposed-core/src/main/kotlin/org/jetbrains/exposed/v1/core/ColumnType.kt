@@ -375,6 +375,10 @@ open class ColumnWithTransform<Unwrapped, Wrapped>(
         return delegate.notNullValueToDB(transformer.unwrap(value)!!)
     }
 
+    override fun nonNullValueToString(value: Wrapped & Any): String {
+        return delegate.valueToString(transformer.unwrap(value))
+    }
+
     override fun readObject(rs: RowApi, index: Int): Any? = delegate.readObject(rs, index)
 
     override fun setParameter(stmt: PreparedStatementApi, index: Int, value: Any?) {
