@@ -88,14 +88,17 @@ When contributing to Exposed:
 2. Ensure your changes pass all tests against relevant database backends
 3. Follow the code style guidelines
 4. Write tests for new functionality
-5. Update documentation as needed
+5. Write KDoc for new public API, and update guides and samples in [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation) when your change affects them
+6. Open fixes against `main` and features against the current develop line (`develop/1.7`)
 
 ## Documentation
-The project uses dokka for API documentation. When making changes, ensure that documentation is updated accordingly.
+- Public API changes need up to date KDoc in the same PR and must pass `./gradlew apiCheck`.
+- API references are generated with Dokka and published automatically from release tags.
+- Guides and samples for the documentation site are maintained in [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation).
 
 ## Additional Resources
 - [Documentation](https://www.jetbrains.com/help/exposed/home.html)
-- [Migration Guide](https://www.jetbrains.com/help/exposed/migration-guide.html)
+- [Migration Guide](https://www.jetbrains.com/help/exposed/migration-guide-1-0-0.html)
 - [Breaking Changes](https://www.jetbrains.com/help/exposed/breaking-changes.html)
 - [Slack Channel](https://kotlinlang.slack.com/messages/exposed/)
 - [Issue Tracker](https://youtrack.jetbrains.com/issues/EXPOSED)
