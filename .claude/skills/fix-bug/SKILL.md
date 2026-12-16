@@ -243,9 +243,9 @@ git add <api-files>
 
 If no public API changed, skip this step.
 
-## Step 11: Update Documentation Site Content
+## Step 11: Update Documentation Website
 
-If the PR introduces a new feature or changes existing public API behavior, update the documentation site content to reflect these changes.
+If the PR introduces a new feature or changes existing public API behavior, update the documentation website to reflect these changes.
 
 ### When to Update Documentation
 
@@ -262,7 +262,7 @@ Skip this step when:
 
 ### Documentation Structure
 
-The documentation site content is maintained in a separate repository, [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation):
+The documentation website is maintained in a separate repository, [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation):
 
 - **Topic files**: `topics/` - documentation pages, Markdown (`.md`) or Writerside XML (`.topic`)
 - **Sample projects**: `snippets/` - runnable Gradle projects referenced from the topics
@@ -389,5 +389,5 @@ Assess whether the fix changes behavior that users rely on or that is described 
 
 If none of the above apply (e.g., an internal-only fix, a crash fix with no API change), skip this step.
 
-When documentation is needed, follow Step 11 to update the documentation site content.
+When documentation is needed, follow Step 11 to update the documentation website.
 
