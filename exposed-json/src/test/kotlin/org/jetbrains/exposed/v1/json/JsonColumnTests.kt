@@ -361,6 +361,27 @@ class JsonColumnTests : DatabaseTestsBase() {
         }
     }
 
+    @Test
+    fun testJsonDefaultWithSingleQuote() {
+        val defaultUser = User("O'Brien", "Alpha\\Beta")
+        val defaultTester = object : Table("default_quote_tester") {
+            val user1 = json<User>("user_1", Json.Default).default(defaultUser)
+        }
+
+        withDb { testDb ->
+            if (testDb != TestDB.MYSQL_V5) {
+                SchemaUtils.create(defaultTester)
+                try {
+                    defaultTester.insert {}
+                    val row = defaultTester.selectAll().single()
+                    assertEquals(defaultUser, row[defaultTester.user1])
+                } finally {
+                    SchemaUtils.drop(defaultTester)
+                }
+            }
+        }
+    }
+
     @OptIn(ExperimentalSerializationApi::class)
     @Test
     fun testLoggerWithJsonCollections() {
