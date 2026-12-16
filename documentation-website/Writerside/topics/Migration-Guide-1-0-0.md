@@ -6,11 +6,13 @@ This guide provides instructions on how to migrate from Exposed version 0.61.0 t
 Version 1.0.0 introduces R2DBC support on top of the existing JDBC support. Most of the changes in this release were made
 to accommodate reactive database access while preserving existing functionality.
 
-If your project uses a release older than 0.61.0, you can upgrade directly to 1.0.0 in a single step.
-Also review the breaking changes introduced between your version and 0.61.0:
+If your project uses a release older than 0.61.0, you can upgrade directly to 1.0.0. You don't need to
+upgrade to intermediate versions first. The changes are cumulative, so review the breaking changes
+introduced between your version and 0.61.0:
 [0.57.0](https://www.jetbrains.com/help/exposed/breaking-changes.html#0-57-0),
 [0.59.0](https://www.jetbrains.com/help/exposed/breaking-changes.html#0-59-0), and
 [0.60.0](https://www.jetbrains.com/help/exposed/breaking-changes.html#0-60-0).
+Then apply the changes described in this guide.
 
 ## Migrating with Claude Code
 
