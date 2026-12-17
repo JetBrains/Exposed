@@ -15,7 +15,7 @@
 Please mark the relevant options with an "X":
 - [ ] Bug fix
 - [ ] New feature
-- [ ] Documentation update
+- [ ] Documentation update (guides and samples belong in [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation))
 
 Updates/remove existing public API methods:
 - [ ] Is breaking change
@@ -35,8 +35,8 @@ Affected databases:
 
 - [ ] Unit tests are in place
 - [ ] The build is green (including the Detekt check)
-- [ ] All public methods affected by my PR has up to date API docs
-- [ ] Documentation for my change is up to date
+- [ ] All public methods affected by my PR have up to date KDoc
+- [ ] Guides and samples for my change are up to date in [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation) (submit changes there as a PR or a YouTrack ticket)
 
 ---
 

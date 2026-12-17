@@ -262,11 +262,14 @@ Skip this step when:
 
 ### Documentation Structure
 
-The documentation website is located in the `documentation-website` directory:
+The documentation website is maintained in a separate repository, [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation):
 
-- **Topic files**: `documentation-website/Writerside/topics/` - XML files for each documentation page
+- **Topic files**: `topics/` - documentation pages, Markdown (`.md`) or Writerside XML (`.topic`)
+- **Sample projects**: `snippets/` - runnable Gradle projects referenced from the topics
 
 ### How to Update
+
+Documentation changes don't belong in the code PR. Submit them to [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation) as a separate PR or a YouTrack ticket.
 
 1. **Identify the relevant topic**:
     - For DSL features: Look in topics related to table definitions, queries, or DDL
@@ -278,11 +281,10 @@ The documentation website is located in the `documentation-website` directory:
     - Update existing examples if API changed
     - Add notes or callouts for important behavior changes
 
-3. **Test locally** (if possible):
-    - Check if there's a preview or build command in the documentation-website directory
-    - Verify that examples compile and make sense in context
+3. **Verify examples**:
+    - Code examples are runnable Gradle projects in `snippets/` that compile against released Exposed artifacts. Verify that a changed example compiles and makes sense in context
 
-Prefer modifying existing documentation files over creating new ones. Ask for user approval before creating new files in the documentation website.
+Prefer modifying existing documentation files over creating new ones. Ask for user approval before creating new files in [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation).
 
 ## Step 12: Commit the Fix
 
@@ -331,7 +333,7 @@ gh pr create --title "fix: <ISSUE-ID> <Short fix description>" --body "$(cat <<'
 Please mark the relevant options with an "X":
 - [ ] Bug fix
 - [ ] New feature
-- [ ] Documentation update
+- [ ] Documentation update (guides and samples belong in [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation))
 
 Updates/remove existing public API methods:
 - [ ] Is breaking change
@@ -350,8 +352,8 @@ Affected databases:
 
 - [ ] Unit tests are in place
 - [ ] The build is green (including the Detekt check)
-- [ ] All public methods affected by my PR has up to date API docs
-- [ ] Documentation for my change is up to date
+- [ ] All public methods affected by my PR have up to date KDoc
+- [ ] Guides and samples for my change are up to date in [JetBrains/exposed-documentation](https://github.com/JetBrains/exposed-documentation) (submit changes there as a PR or a YouTrack ticket)
 
 ---
 
@@ -387,5 +389,5 @@ Assess whether the fix changes behavior that users rely on or that is described 
 
 If none of the above apply (e.g., an internal-only fix, a crash fix with no API change), skip this step.
 
-When documentation is needed, update the documentation in `documentation-website` directory. 
+When documentation is needed, follow Step 11 to update the documentation website.
 
