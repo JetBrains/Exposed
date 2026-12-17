@@ -7,6 +7,7 @@ import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.statements.api.ExposedSavepoint
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.jetbrains.exposed.v1.jdbc.statements.BlockingExecutable
+import org.jetbrains.exposed.v1.jdbc.statements.SelfClosingExecutable
 import org.jetbrains.exposed.v1.jdbc.statements.api.ExposedConnection
 import org.jetbrains.exposed.v1.jdbc.statements.api.JdbcExposedDatabaseMetadata
 import org.jetbrains.exposed.v1.jdbc.statements.api.JdbcPreparedStatementApi
@@ -118,7 +119,7 @@ class JdbcConnectionImpl(override val connection: Connection) : ExposedConnectio
         }
 
         val type = types.distinct().singleOrNull() ?: StatementType.OTHER
-        val prepStatement = object : Statement<Unit>(type, emptyList()), BlockingExecutable<Unit, Statement<Unit>> {
+        val prepStatement = object : Statement<Unit>(type, emptyList()), BlockingExecutable<Unit, Statement<Unit>>, SelfClosingExecutable {
 
             override fun prepared(transaction: JdbcTransaction, sql: String): JdbcPreparedStatementApi {
                 val originalStatement = super.prepared(transaction, sql.substringBefore('\n'))
