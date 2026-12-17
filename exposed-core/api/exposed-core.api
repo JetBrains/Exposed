@@ -478,6 +478,7 @@ public class org/jetbrains/exposed/v1/core/ColumnWithTransform : org/jetbrains/e
 	public fun getNullable ()Z
 	public final fun getOriginalColumnType ()Lorg/jetbrains/exposed/v1/core/IColumnType;
 	public final fun getTransformer ()Lorg/jetbrains/exposed/v1/core/ColumnTransformer;
+	public fun nonNullValueToString (Ljava/lang/Object;)Ljava/lang/String;
 	public fun notNullValueToDB (Ljava/lang/Object;)Ljava/lang/Object;
 	public fun parameterMarker (Ljava/lang/Object;)Ljava/lang/String;
 	public fun readObject (Lorg/jetbrains/exposed/v1/core/statements/api/RowApi;I)Ljava/lang/Object;
