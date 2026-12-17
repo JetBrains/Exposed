@@ -20,7 +20,9 @@ import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.sql.tests.shared.dml.DMLTestsData
 import org.jetbrains.exposed.v1.r2dbc.sql.tests.shared.dml.withCitiesAndUsers
+import org.jetbrains.exposed.v1.r2dbc.statements.GlobalSuspendStatementInterceptor
 import org.jetbrains.exposed.v1.r2dbc.statements.SuspendStatementInterceptor
+import org.jetbrains.exposed.v1.r2dbc.statements.api.R2dbcPreparedStatementApi
 import org.jetbrains.exposed.v1.r2dbc.tests.R2dbcDatabaseTestsBase
 import org.jetbrains.exposed.v1.r2dbc.tests.TestDB
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEquals
@@ -75,6 +77,42 @@ private class CommitDataInterceptor : StatementInterceptor {
     }
 
     data class DebugStats(val count: Int)
+}
+
+private class ExecutionTrackingGlobalInterceptor(
+    private val callSequence: MutableList<String>
+) : GlobalSuspendStatementInterceptor {
+    var trackedTransaction: R2dbcTransaction? = null
+    var beforeExecutionCount = 0
+    var afterStatementPreparedCount = 0
+    var afterExecutionCount = 0
+
+    override suspend fun beforeExecution(transaction: R2dbcTransaction, context: StatementContext) {
+        if (transaction === trackedTransaction) beforeExecutionCount++
+    }
+
+    override suspend fun afterStatementPrepared(transaction: R2dbcTransaction, preparedStatement: R2dbcPreparedStatementApi) {
+        if (transaction === trackedTransaction) {
+            afterStatementPreparedCount++
+            callSequence.add("global")
+        }
+    }
+
+    override suspend fun afterExecution(
+        transaction: R2dbcTransaction,
+        contexts: List<StatementContext>,
+        executedStatement: R2dbcPreparedStatementApi
+    ) {
+        if (transaction === trackedTransaction) afterExecutionCount++
+    }
+}
+
+private class PreparedOrderTransactionInterceptor(
+    private val callSequence: MutableList<String>
+) : SuspendStatementInterceptor {
+    override suspend fun afterStatementPrepared(transaction: R2dbcTransaction, preparedStatement: R2dbcPreparedStatementApi) {
+        callSequence.add("transaction")
+    }
 }
 
 class StatementInterceptorTests : R2dbcDatabaseTestsBase() {
@@ -343,6 +381,36 @@ class StatementInterceptorTests : R2dbcDatabaseTestsBase() {
             unregisterInterceptor(testCommitInterceptor).also {
                 assertTrue(it)
             }
+        }
+
+        TransactionManager.closeAndUnregister(db)
+    }
+
+    @Test
+    fun testGlobalInterceptorReceivesAllExecutionCallbacks() = runTest {
+        Assumptions.assumeTrue { TestDB.H2_V2 in TestDB.enabledDialects() }
+        val db = TestDB.H2_V2.connect()
+        val count = 3
+
+        val callSequence = mutableListOf<String>()
+        val globalInterceptor = ExecutionTrackingGlobalInterceptor(callSequence)
+        R2dbcTransaction.globalInterceptors.add(globalInterceptor)
+        try {
+            suspendTransaction(db) {
+                globalInterceptor.trackedTransaction = this
+                registerInterceptor(PreparedOrderTransactionInterceptor(callSequence))
+
+                repeat(count) {
+                    exec("SELECT 1;")
+                }
+
+                assertEquals(count, globalInterceptor.beforeExecutionCount)
+                assertEquals(count, globalInterceptor.afterStatementPreparedCount)
+                assertEquals(count, globalInterceptor.afterExecutionCount)
+                assertEquals<List<String>>(List(count) { listOf("global", "transaction") }.flatten(), callSequence)
+            }
+        } finally {
+            R2dbcTransaction.globalInterceptors.remove(globalInterceptor)
         }
 
         TransactionManager.closeAndUnregister(db)
