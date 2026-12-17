@@ -2,6 +2,7 @@ package org.jetbrains.exposed.v1.money
 
 import org.javamoney.moneta.Money
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
@@ -21,6 +22,8 @@ import java.math.BigDecimal
 import javax.money.CurrencyUnit
 import javax.money.Monetary
 import javax.money.MonetaryAmount
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 private const val AMOUNT_SCALE = 5
 
@@ -153,6 +156,17 @@ open class MoneyBaseTest : DatabaseTestsBase() {
 
             assertEquals(2, tester.selectAll().where { tester.nullableMoney eq null }.count())
         }
+    }
+
+    @Test
+    fun testCurrencyColumnTypeEquality() {
+        val currencyType = CurrencyColumnType()
+        val nullableCurrencyType = CurrencyColumnType().apply { nullable = true }
+
+        assertTrue(currencyType == CurrencyColumnType())
+        assertTrue(currencyType.hashCode() == CurrencyColumnType().hashCode())
+        assertFalse(currencyType == nullableCurrencyType)
+        assertFalse(currencyType.equals(VarCharColumnType(3)))
     }
 
     private fun JdbcTransaction.assertInsertOfCompositeValueReturnsEquivalentOnSelect(toInsert: Money?) {
