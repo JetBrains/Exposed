@@ -133,7 +133,16 @@ internal suspend fun <T, S : Statement<T>> SuspendExecutable<T, S>.executeIn(
 
     val statement = try {
         prepared(transaction, statement.prepareSQL(transaction)).apply {
-            setTimeout(transaction.queryTimeout)
+            val connection = transaction.connection()
+            if (connection is R2dbcConnectionImpl && connection.managesStatementTimeout) {
+                // a config default of 0 means not configured, so nothing is sent
+                val queryTimeout = transaction.explicitQueryTimeout
+                    ?: transaction.db.config.defaultQueryTimeout.takeIf { it > 0 }
+                connection.applyStatementTimeout(queryTimeout)
+            } else {
+                // sent before every statement, so a timeout never outlives the statements it was set for
+                setTimeout(transaction.queryTimeout)
+            }
         }
     } catch (cause: R2dbcException) {
         throw ExposedR2dbcException(cause, contexts, transaction)
