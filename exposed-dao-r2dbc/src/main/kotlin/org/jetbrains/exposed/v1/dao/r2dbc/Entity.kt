@@ -67,6 +67,17 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
                 "transaction that has not committed. Call flush() or refresh() to load it from the database."
         )
 
+    /**
+     * The column-value mappings that the most recent flushed update of this [Entity] sent to the database
+     * in the current transaction, or an empty map if no update has been flushed.
+     *
+     * In an [EntityHook] subscriber for [EntityChangeType.Updated] these are the columns that the executed update
+     * already wrote, so a value set explicitly in the same change can be kept:
+     * `if (entity.lastUpdateValues[modified] == null) entity.modified = now`.
+     */
+    val lastUpdateValues: Map<Column<Any?>, Any?>
+        get() = TransactionManager.currentOrNull()?.entityCache?.lastUpdateValuesOf(this) ?: emptyMap()
+
     private val cache: EntityCache
         get() = TransactionManager.current().entityCache
 

@@ -89,6 +89,20 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
     val writeValues = LinkedHashMap<Column<Any?>, Any?>()
 
     @Suppress("VariableNaming")
+    internal var _lastUpdateValues: Map<Column<Any?>, Any?> = emptyMap()
+
+    /**
+     * The column-value mappings that the most recent flushed update of this [Entity] instance sent to the database
+     * in the current transaction, or an empty map if no update has been flushed.
+     *
+     * In an [EntityHook] subscriber for [EntityChangeType.Updated] these are the columns that the executed update
+     * already wrote, so a value set explicitly in the same change can be kept:
+     * `if (entity.lastUpdateValues[modified] == null) entity.modified = now`.
+     */
+    val lastUpdateValues: Map<Column<Any?>, Any?>
+        get() = _lastUpdateValues
+
+    @Suppress("VariableNaming")
     var _readValues: ResultRow? = null
 
     /** The final column-value mapping for this [Entity] instance after being flushed and retrieved from the database. */
@@ -430,6 +444,7 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
 
                 @Suppress("VariableNaming")
                 val _writeValues = writeValues.toMap()
+                _lastUpdateValues = _writeValues
                 storeWrittenValues()
                 // In case of batch all changes will be registered after all entities flushed
                 TransactionManager.current().registerChange(klass, id, EntityChangeType.Updated)
@@ -441,6 +456,7 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
                     }
                 }
             } else {
+                _lastUpdateValues = writeValues.toMap()
                 batch.addBatch(this)
                 for ((c, v) in writeValues) {
                     batch[c] = v

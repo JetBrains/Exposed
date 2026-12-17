@@ -116,6 +116,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
         entityCache.data.values.forEach { entityMap ->
             entityMap.values.forEach { entity ->
                 entity.writeValues.clear()
+                entity._lastUpdateValues = emptyMap()
                 if (entity.klass !is ImmutableCachedEntityClass<*, *>) {
                     entity._readValues = null
                 }
@@ -124,6 +125,7 @@ class EntityLifecycleInterceptor : GlobalStatementInterceptor {
         entityCache.updates.values.forEach { entitySet ->
             entitySet.forEach { entity ->
                 entity.writeValues.clear()
+                entity._lastUpdateValues = emptyMap()
                 if (entity.klass !is ImmutableCachedEntityClass<*, *>) {
                     entity._readValues = null
                 }

@@ -124,6 +124,17 @@ class EntityCache(private val transaction: R2dbcTransaction) {
         return NoStagedValue
     }
 
+    /** The values of the most recent flushed UPDATE for [entity], from the innermost scope that sent one. */
+    internal fun lastUpdateValuesOf(entity: Entity<*>): Map<Column<Any?>, Any?> {
+        var scope: EntityCache? = this
+        while (scope != null) {
+            val values = scope.staged[entity]?.lastUpdate
+            if (!values.isNullOrEmpty()) return values
+            scope = scope.outerScope
+        }
+        return emptyMap()
+    }
+
     /** Records [value] as [entity]'s value for [column], to be sent to the database on the next flush. */
     internal fun stageWrite(entity: Entity<*>, column: Column<Any?>, value: Any?) {
         if (column.referee != null) {
@@ -165,6 +176,8 @@ class EntityCache(private val transaction: R2dbcTransaction) {
 
     internal fun markFlushed(entity: Entity<*>) {
         staged[entity]?.let {
+            it.lastUpdate.clear()
+            it.lastUpdate.putAll(it.dirty)
             it.flushed.putAll(it.dirty)
             it.dirty.clear()
         }
@@ -209,6 +222,10 @@ class EntityCache(private val transaction: R2dbcTransaction) {
 
                 target.flushed.putAll(values.flushed)
                 target.dirty.putAll(values.dirty)
+                if (values.lastUpdate.isNotEmpty()) {
+                    target.lastUpdate.clear()
+                    target.lastUpdate.putAll(values.lastUpdate)
+                }
             }
             outer.createdInScope.addAll(createdInScope)
         } else {

@@ -7,10 +7,10 @@ import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
-import org.jetbrains.exposed.v1.core.statements.api.PreparedStatementApi
 import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.core.statements.StatementType
+import org.jetbrains.exposed.v1.core.statements.api.PreparedStatementApi
 import org.jetbrains.exposed.v1.dao.EntityChangeType
 import org.jetbrains.exposed.v1.dao.EntityHook
 import org.jetbrains.exposed.v1.dao.IntEntity
@@ -45,7 +45,7 @@ class AutoFillColumnsOnEntityChangeTest : DatabaseTestsBase() {
                 if (change.changeType == EntityChangeType.Updated) {
                     val now = nowUTC()
                     change.toEntity(this)?.let {
-                        if (it.writeValues[table.modified as Column<Any?>] == null) {
+                        if (it.lastUpdateValues[table.modified as Column<Any?>] == null) {
                             it.modified = now
                         }
                     }

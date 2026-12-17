@@ -588,12 +588,10 @@ The subscription only performs an action when a record is updated (detected by `
 
 When an update occurs, the `modified` column is populated with the current UTC time using the `nowUTC()` method.
 
-With JDBC, you can check if the `modified` field has already been set by using `Entity.writeValues`,
-which holds the column-value mappings for an entity instance before being flushed to the database. Performing this check
-ensures that filling the `modified` column does not trigger the interceptor itself.
-
-With R2DBC, pending changes are tracked internally in the entity cache and are not exposed through an equivalent public
-API. Therefore, an additional check on the `modified` field using `Entity.writeValues` cannot be implemented.
+In both JDBC and R2DBC, you can check if the `modified` column was already part of the executed update by using
+`Entity.lastUpdateValues`, which holds the column-value mappings that the most recent flushed update of the entity
+sent in the current transaction. Performing this check ensures that filling the `modified` column does not trigger
+the interceptor itself and that a value set explicitly in the same change is kept.
 
 Additionally, every change (creation, update, or deletion) is logged using the
 [`exposedLogger`](https://jetbrains.github.io/Exposed/api/exposed-core/org.jetbrains.exposed.v1.core/exposed-logger.html).

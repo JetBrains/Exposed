@@ -45,7 +45,11 @@ class AutoFillColumnsOnEntityChangeTest : R2dbcDatabaseTestsBase() {
         init {
             EntityHook.subscribe { change ->
                 if (change.changeType == EntityChangeType.Updated) {
-                    change.toEntity(this)?.let { it.modified = nowUTC() }
+                    change.toEntity(this)?.let {
+                        if (it.lastUpdateValues[table.modified as Column<Any?>] == null) {
+                            it.modified = nowUTC()
+                        }
+                    }
                 }
             }
         }

@@ -20,7 +20,7 @@ abstract class BaseEntityClass<out E : BaseEntity>(
                 EntityChangeType.Updated -> {
                     val now = nowUTC()
                     changedEntity?.let {
-                        if (it.writeValues[table.modified as Column<Any?>] == null) {
+                        if (it.lastUpdateValues[table.modified as Column<Any?>] == null) {
                             it.modified = now
                         }
                     }
