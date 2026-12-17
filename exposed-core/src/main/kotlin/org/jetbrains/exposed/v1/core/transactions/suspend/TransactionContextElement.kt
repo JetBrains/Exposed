@@ -24,60 +24,77 @@ class TransactionContextElement(
 
     companion object Key : CoroutineContext.Key<TransactionContextElement>
 
-    /**
-     * Updates the thread context when the coroutine is resumed on a thread.
-     * Pushes the transaction onto the current transactions data holder and returns the previous transaction.
-     *
-     * @param context The coroutine context.
-     * @return The previous transaction that was on top of the stack, or null if none existed.
-     */
-    override fun updateThreadContext(context: CoroutineContext): Transaction? {
-        val previousTransaction = TransactionsHolderProvider.holder.getTransactionOrNull()
-        if (previousTransaction?.transactionId == transaction.transactionId) return null
+    /** Every transaction registered in this coroutine context, outermost first. */
+    private fun CoroutineContext.registeredTransactions(): List<Transaction> {
+        val chain = mutableListOf<Transaction>()
+        fold(chain) { acc, element ->
+            (element as? TransactionContextHolder)?.transaction?.let { acc.add(it) }
+            acc
+        }
+        if (chain.none { it.transactionId == transaction.transactionId }) chain.add(transaction)
+        return chain
+    }
 
-        TransactionsHolderProvider.holder.storeTransaction(transaction)
-        return transaction
+    /** Whether [candidate] is already where the stack needs it: enclosing transactions anywhere, this element's own on top. */
+    private fun alreadyInPlace(candidate: Transaction, storedIds: List<String>): Boolean {
+        if (candidate.transactionId == transaction.transactionId) {
+            return TransactionsHolderProvider.holder.getTransactionOrNull()?.transactionId == candidate.transactionId
+        }
+        return candidate.transactionId in storedIds
     }
 
     /**
-     * Restores the thread context when the coroutine is suspended or completed.
-     * Pops the transaction from the thread-local stack and validates it matches the expected transaction.
+     * The elements of nested suspend transactions replace each other in the coroutine context, so
+     * this element stores back all transactions the stack lost on suspension, its own on top where
+     * statements resolve the current transaction. See EXPOSED-1166.
      *
      * @param context The coroutine context.
-     * @param oldState The transaction that was added to the stack and was returned by [updateThreadContext].
+     * @return The outermost transaction stored onto the stack, or null if none was missing.
+     */
+    override fun updateThreadContext(context: CoroutineContext): Transaction? {
+        val storedIds = TransactionsHolderProvider.holder.getTransactionsAsIds()
+        var outermostStored: Transaction? = null
+        for (candidate in context.registeredTransactions()) {
+            if (alreadyInPlace(candidate, storedIds)) continue
+            TransactionsHolderProvider.holder.storeTransaction(candidate)
+            if (outermostStored == null) outermostStored = candidate
+        }
+        return outermostStored
+    }
+
+    /**
+     * Pops the stack down to and including [oldState], the outermost transaction stored by
+     * [updateThreadContext], checking the top before each pop.
+     *
+     * @param context The coroutine context.
+     * @param oldState The outermost transaction stored onto the stack by [updateThreadContext].
      */
     override fun restoreThreadContext(context: CoroutineContext, oldState: Transaction?) {
         if (oldState == null) return
 
-        // Check if stack is empty - this can happen if withThreadLocalTransaction already popped it
-        val currentTransaction = TransactionsHolderProvider.holder.getTransactionOrNull()
-        if (currentTransaction == null) {
-            exposedLogger.warn(
-                "restoreThreadContext called for transaction ${transaction.transactionId} but stack is already empty. " +
-                    "This is likely because withThreadLocalTransaction already popped the transaction. Skipping restore."
-            )
-            return
-        }
+        val chainIds = context.registeredTransactions().mapTo(mutableSetOf()) { it.transactionId }
+        while (true) {
+            // Can be empty if withThreadLocalTransaction already popped the transaction
+            val currentTransaction = TransactionsHolderProvider.holder.getTransactionOrNull()
+            if (currentTransaction == null) {
+                exposedLogger.warn(
+                    "restoreThreadContext called for transaction ${oldState.transactionId} but stack is already empty. " +
+                        "This is likely because withThreadLocalTransaction already popped the transaction. Skipping restore."
+                )
+                return
+            }
 
-        // Check if the top of the stack is actually our transaction before popping
-        if (currentTransaction.transactionId != transaction.transactionId) {
-            exposedLogger.warn(
-                "restoreThreadContext called for transaction ${transaction.transactionId} but top of stack is ${currentTransaction.transactionId}. " +
-                    "Skipping restore to avoid corrupting the stack."
-            )
-            return
-        }
+            // Check if the top of the stack was actually stored by updateThreadContext before popping
+            if (currentTransaction.transactionId !in chainIds) {
+                exposedLogger.warn(
+                    "restoreThreadContext called for transaction ${oldState.transactionId} but top of stack is ${currentTransaction.transactionId}. " +
+                        "Skipping restore to avoid corrupting the stack."
+                )
+                return
+            }
 
-        // Safe to pop
-        val poppedTransaction = TransactionsHolderProvider.holder.removeTransaction()
-        if (poppedTransaction.transactionId != transaction.transactionId) {
-            exposedLogger.warn(
-                "The current thread local stack of transactions had a transaction ${poppedTransaction.transactionId} on the top. " +
-                    "But it differs from the transaction ${transaction.transactionId} in the coroutine context. " +
-                    "Normally it should not happen because the coroutine adds its transaction into the thread " +
-                    "local stack on the start and removes it on the end of execution"
-            )
-            exposedLogger.warn("Popped transaction ${poppedTransaction.transactionId} doesn't match expected ${transaction.transactionId}")
+            TransactionsHolderProvider.holder.removeTransaction()
+            if (currentTransaction.transactionId == oldState.transactionId) return
         }
     }
 }
