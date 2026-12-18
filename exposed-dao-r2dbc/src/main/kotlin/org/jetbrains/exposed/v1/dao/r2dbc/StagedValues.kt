@@ -10,11 +10,13 @@ internal object NoStagedValue
 
 /**
  * The column values one transaction holds for a single [Entity] beyond its committed snapshot: [dirty]
- * assignments still need a statement, [flushed] ones have had theirs but are not committed.
+ * assignments still need a statement, [flushed] ones have had theirs but are not committed, and [lastUpdate]
+ * holds the values that the most recent flushed UPDATE statement sent.
  */
 internal class StagedValues {
     val dirty = LinkedHashMap<Column<Any?>, Any?>()
     val flushed = LinkedHashMap<Column<Any?>, Any?>()
+    val lastUpdate = LinkedHashMap<Column<Any?>, Any?>()
 
     /** This scope's value for [column], or [NoStagedValue] if it holds none. */
     fun valueOrNone(column: Column<Any?>): Any? {

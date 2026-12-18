@@ -24,6 +24,7 @@ public class org/jetbrains/exposed/v1/dao/Entity {
 	public final fun getDb ()Lorg/jetbrains/exposed/v1/jdbc/Database;
 	public final fun getId ()Lorg/jetbrains/exposed/v1/core/dao/id/EntityID;
 	public final fun getKlass ()Lorg/jetbrains/exposed/v1/dao/EntityClass;
+	public final fun getLastUpdateValues ()Ljava/util/Map;
 	public final fun getReadValues ()Lorg/jetbrains/exposed/v1/core/ResultRow;
 	public final fun getValue (Lorg/jetbrains/exposed/v1/core/Column;Lorg/jetbrains/exposed/v1/dao/Entity;Lkotlin/reflect/KProperty;)Ljava/lang/Object;
 	public final fun getValue (Lorg/jetbrains/exposed/v1/core/CompositeColumn;Lorg/jetbrains/exposed/v1/dao/Entity;Lkotlin/reflect/KProperty;)Ljava/lang/Object;

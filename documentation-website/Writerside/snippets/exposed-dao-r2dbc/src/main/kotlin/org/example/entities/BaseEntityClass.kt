@@ -4,6 +4,7 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.example.tables.BaseTable
+import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.exposedLogger
 import org.jetbrains.exposed.v1.dao.r2dbc.EntityChangeType
 import org.jetbrains.exposed.v1.dao.r2dbc.EntityHook
@@ -23,7 +24,9 @@ abstract class BaseEntityClass<out E : BaseEntity>(
                 EntityChangeType.Updated -> {
                     val now = nowUTC()
                     changedEntity?.let {
-                        it.modified = now
+                        if (it.lastUpdateValues[table.modified as Column<Any?>] == null) {
+                            it.modified = now
+                        }
                     }
                     logChange(changedEntity, type, now)
                 }
