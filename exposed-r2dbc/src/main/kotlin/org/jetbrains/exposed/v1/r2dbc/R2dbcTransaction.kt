@@ -214,11 +214,7 @@ open class R2dbcTransaction(
 
             override fun prepareSQL(transaction: Transaction, prepared: Boolean): String = stmt
 
-            override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> = listOf(
-                args.map { (columnType, value) ->
-                    columnType.apply { nullable = true } to value
-                }
-            )
+            override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> = listOf(args)
         })
     }
 

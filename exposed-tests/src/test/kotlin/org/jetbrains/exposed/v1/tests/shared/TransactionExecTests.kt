@@ -21,6 +21,7 @@ import org.jetbrains.exposed.v1.tests.shared.dml.withCitiesAndUsers
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -276,6 +277,37 @@ class TransactionExecTests : DatabaseTestsBase() {
                 sum
             }
             assertEquals(expectedSum, result3)
+        }
+    }
+
+    /* #2142 exec() with arguments permanently made the passed column types nullable */
+    @OptIn(InternalApi::class)
+    @Test
+    fun testExecWithColumnArgumentsDoesNotChangeColumnNullability() {
+        val tester = object : Table("tester") {
+            val id = integer("id").autoIncrement()
+            val amount = integer("amount")
+            override val primaryKey = PrimaryKey(id)
+        }
+
+        withTables(tester) {
+            val firstId = tester.insert { it[amount] = 1 }[tester.id]
+
+            val (tableName, idName, amountName) = listOf(tester.tableName, tester.id.name, tester.amount.name).map { it.inProperCase() }
+            val result = exec(
+                "SELECT $amountName FROM $tableName WHERE $idName = ? AND $amountName = ?",
+                listOf(tester.id.columnType to firstId, tester.amount.columnType to 1)
+            ) { rs ->
+                rs.next()
+                rs.getInt(amountName)
+            }
+            assertEquals(1, result)
+
+            assertFalse(tester.id.columnType.nullable)
+            assertFalse(tester.amount.columnType.nullable)
+
+            tester.insert { it[amount] = 2 }
+            assertEquals(2, tester.selectAll().count())
         }
     }
 }
