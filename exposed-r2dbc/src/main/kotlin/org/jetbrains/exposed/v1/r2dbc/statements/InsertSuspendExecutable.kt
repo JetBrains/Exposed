@@ -249,7 +249,9 @@ open class InsertSuspendExecutable<Key : Any, S : InsertStatement<Key>>(
 
         // Some databases, like H2 and MariaDB, aren't returning UpdateCount segments;
         // The workaround below therefore fails for upsert operations; documented in upsert()
-        val inserted = if (resultSetsCounts.isEmpty()) {
+        // A SQL Server batch insert selects its generated keys itself, and the driver also reports the row counts
+        // of that select and of any trigger, so only the returned keys tell how many rows were inserted
+        val inserted = if (resultSetsCounts.isEmpty() || isSqlServerBatchInsert) {
             resultSetsValues.size
         } else {
             resultSetsCounts.sum()

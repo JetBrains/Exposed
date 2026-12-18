@@ -38,6 +38,11 @@ open class SQLServerBatchInsertSuspendExecutable(
 ) : BatchInsertSuspendExecutable<SQLServerBatchInsertStatement>(statement) {
     override val isAlwaysBatch: Boolean = false
 
+    // The statement selects the generated keys itself, so the driver must not append its own SCOPE_IDENTITY() query
+    override suspend fun prepared(transaction: R2dbcTransaction, sql: String): R2dbcPreparedStatementApi {
+        return transaction.connection().prepareStatement(sql, false)
+    }
+
     override suspend fun R2dbcPreparedStatementApi.execInsertFunction(): Pair<Int, R2dbcResult?> {
         @OptIn(InternalApi::class)
         val rs = if (statement.columnToReturnValue != null) {

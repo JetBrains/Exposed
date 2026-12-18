@@ -287,7 +287,8 @@ class InsertTests : R2dbcDatabaseTestsBase() {
             }
 
             assertEquals(cityNames.size, allCities.size)
-            val insertLogs = logCaptor.debugLogs.filter { it.startsWith("INSERT ", ignoreCase = true) }
+            // SQL Server wraps a batch insert that returns generated keys in other statements
+            val insertLogs = logCaptor.debugLogs.mapNotNull { log -> log.split("; ").firstOrNull { it.startsWith("INSERT ", ignoreCase = true) } }
             assertEquals(1, insertLogs.size, "Expected a single collapsed multi-row INSERT, got: $insertLogs")
             assertEquals(
                 cityNames.joinToString { "('$it')" },

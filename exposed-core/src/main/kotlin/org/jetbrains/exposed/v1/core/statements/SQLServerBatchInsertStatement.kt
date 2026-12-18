@@ -37,23 +37,48 @@ open class SQLServerBatchInsertStatement(
 
     override fun prepareSQL(transaction: Transaction, prepared: Boolean): String {
         val values = arguments!!
-        val sql = if (values.isEmpty()) {
-            ""
-        } else {
-            @OptIn(InternalApi::class)
-            val output = columnToReturnValue?.let {
-                " OUTPUT inserted.${transaction.identity(it)} AS GENERATED_KEYS"
-            }.orEmpty()
+        val columns = values.firstOrNull()?.map { it.first }.orEmpty()
 
-            QueryBuilder(prepared).apply {
-                values.appendTo(prefix = "$output VALUES") {
-                    it.appendTo(prefix = "(", postfix = ")") { (col, value) ->
-                        registerArgument(col, value)
+        @OptIn(InternalApi::class)
+        val output = columnToReturnValue?.let {
+            " OUTPUT inserted.${transaction.identity(it)} INTO $GENERATED_KEYS_TABLE ($GENERATED_KEYS_COLUMN)"
+        }.orEmpty()
+
+        val insert = when {
+            values.isEmpty() -> transaction.db.dialect.functionProvider.insert(isIgnore, table, columns, "", transaction)
+            // Rows without any explicit values can't be inserted with a VALUES list, so each one gets its own statement
+            columns.isEmpty() && output.isNotEmpty() -> List(values.size) {
+                "INSERT INTO ${transaction.identity(table)}$output DEFAULT VALUES"
+            }.joinToString("; ")
+            else -> {
+                val sql = QueryBuilder(prepared).apply {
+                    values.appendTo(prefix = "$output VALUES") {
+                        it.appendTo(prefix = "(", postfix = ")") { (col, value) ->
+                            registerArgument(col, value)
+                        }
                     }
-                }
-            }.toString()
+                }.toString()
+                transaction.db.dialect.functionProvider.insert(isIgnore, table, columns, sql, transaction)
+            }
         }
-        return transaction.db.dialect.functionProvider.insert(isIgnore, table, values.firstOrNull()?.map { it.first }.orEmpty(), sql, transaction)
+
+        @OptIn(InternalApi::class)
+        val returnColumn = columnToReturnValue
+        if (returnColumn == null || values.isEmpty()) return insert
+
+        val keyType = returnColumn.autoIncColumnType?.delegate?.sqlType() ?: returnColumn.columnType.sqlType()
+        // SQL Server rejects an OUTPUT clause without INTO on a table with enabled triggers, so the generated keys are
+        // collected in a temporary table instead. A table variable can't be used, because R2DBC treats @names as parameters.
+        return "CREATE TABLE $GENERATED_KEYS_TABLE ($GENERATED_KEYS_ORDER INT IDENTITY(1,1), $GENERATED_KEYS_COLUMN $keyType); " +
+            "$insert; " +
+            "SELECT $GENERATED_KEYS_COLUMN FROM $GENERATED_KEYS_TABLE ORDER BY $GENERATED_KEYS_ORDER; " +
+            "DROP TABLE $GENERATED_KEYS_TABLE"
+    }
+
+    private companion object {
+        const val GENERATED_KEYS_TABLE = "#exposed_generated_keys"
+        const val GENERATED_KEYS_COLUMN = "GENERATED_KEYS"
+        const val GENERATED_KEYS_ORDER = "row_order"
     }
 
     override fun arguments() = listOfNotNull(
