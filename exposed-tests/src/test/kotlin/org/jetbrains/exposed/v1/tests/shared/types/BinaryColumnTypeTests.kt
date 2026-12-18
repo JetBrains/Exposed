@@ -4,13 +4,16 @@ import org.jetbrains.exposed.v1.core.StdOutSqlLogger
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.literal
 import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementInterceptor
 import org.jetbrains.exposed.v1.core.statements.expandArgs
+import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
 import org.jetbrains.exposed.v1.tests.TestDB
+import org.jetbrains.exposed.v1.tests.currentDialectTest
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -89,6 +92,39 @@ class BinaryColumnTypeTests : DatabaseTestsBase() {
         }
     }
 
+    // EXPOSED-1181: the hex rendering is shared with bound values and covered by the tests above; unique to
+    // the literal path is only the PostgreSQL ::bytea suffix.
+    @Test
+    fun testBinaryLiteralIsRenderedAsHexLiteralInDisplayedSQL() {
+        val capture = object : StatementInterceptor {
+            val renderedStatements = mutableListOf<String>()
+
+            override fun beforeExecution(transaction: Transaction, context: StatementContext) {
+                renderedStatements += context.expandArgs(transaction)
+            }
+        }
+
+        var isPostgreSql = false
+        withTables(LengthParameterizedBinaryRenderingTable) {
+            isPostgreSql = currentDialectTest is PostgreSQLDialect
+            registerInterceptor(capture)
+
+            LengthParameterizedBinaryRenderingTable.selectAll()
+                .where { LengthParameterizedBinaryRenderingTable.data eq literal(byteArrayOf(1, 2, 3)) }
+                .toList()
+
+            unregisterInterceptor(capture)
+        }
+
+        val rendered = capture.renderedStatements.single()
+        assertTrue(rendered.contains("010203"), "binary literal was not hex-encoded in displayed SQL: $rendered")
+        if (isPostgreSql) {
+            assertTrue(rendered.contains("::bytea"), "PostgreSQL binary literal lost its ::bytea suffix: $rendered")
+        } else {
+            assertFalse(rendered.contains("::bytea"), "non-PostgreSQL binary literal gained a ::bytea suffix: $rendered")
+        }
+    }
+
     private fun assertBinaryValuesAreRenderedAsHexLiterals(
         table: Table,
         excludeSettings: Set<TestDB> = emptySet(),
@@ -124,6 +160,10 @@ class BinaryColumnTypeTests : DatabaseTestsBase() {
             assertFalse(
                 rendered.contains("FAKE_LOG_LINE_MARKER"),
                 "binary value appeared as raw text in displayed SQL, allowing forged log entries: $rendered"
+            )
+            assertFalse(
+                rendered.contains("::bytea"),
+                "bound binary value gained the PostgreSQL literal-only ::bytea suffix: $rendered"
             )
         }
     }
