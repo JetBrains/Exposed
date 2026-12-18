@@ -56,7 +56,7 @@ fun StatementContext.expandArgs(transaction: Transaction): String {
                     append(sql.substring(lastPos, i))
                     lastPos = i + 1
                     val (col, value) = iterator.next()
-                    append((col as IColumnType<Any>).valueToString(value))
+                    append(if (value == null) "NULL" else (col as IColumnType<Any>).valueToString(value))
                 }
                 '\'', '\"' -> {
                     when {
