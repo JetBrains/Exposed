@@ -13,11 +13,14 @@ import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.joinQuery
 import org.jetbrains.exposed.v1.core.like
 import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.core.plus
+import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
 import org.jetbrains.exposed.v1.exceptions.UnsupportedByDialectException
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.insertAndGetId
 import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.selectAll
+import org.jetbrains.exposed.v1.r2dbc.statements.BatchUpdateSuspendExecutable
 import org.jetbrains.exposed.v1.r2dbc.tests.R2dbcDatabaseTestsBase
 import org.jetbrains.exposed.v1.r2dbc.tests.TestDB
 import org.jetbrains.exposed.v1.r2dbc.tests.currentDialectMetadataTest
@@ -254,6 +257,40 @@ class UpdateTests : R2dbcDatabaseTestsBase() {
                     // empty
                 }
             }
+        }
+    }
+
+    /* #1544 batch update does not support expressions as column values */
+    @Test
+    fun testBatchUpdateWithExpression() {
+        val tester = object : IntIdTable("batch_update_expr_tester") {
+            val name = varchar("name", 32)
+            val amount = integer("amount")
+        }
+
+        withTables(tester) {
+            val id1 = tester.insertAndGetId {
+                it[name] = "a"
+                it[amount] = 1
+            }
+            val id2 = tester.insertAndGetId {
+                it[name] = "b"
+                it[amount] = 2
+            }
+
+            val updated = BatchUpdateSuspendExecutable(BatchUpdateStatement(tester)).apply {
+                statement.addBatch(id1)
+                statement[tester.name] = "a2"
+                statement[tester.amount] = tester.amount + 10
+                statement.addBatch(id2)
+                statement[tester.name] = "b2"
+                statement[tester.amount] = tester.amount + 20
+            }.execute(this)
+
+            assertEquals(2, updated)
+
+            val result = tester.selectAll().orderBy(tester.id).map { it[tester.name] to it[tester.amount] }.toList()
+            assertEquals(listOf("a2" to 11, "b2" to 22), result)
         }
     }
 }
