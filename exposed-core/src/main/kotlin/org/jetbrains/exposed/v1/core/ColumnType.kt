@@ -1040,6 +1040,12 @@ open class LargeTextColumnType(
 // Binary columns
 
 /**
+ * Renders [value] as a dialect-specific hex literal, so that raw bytes never appear in rendered SQL text.
+ */
+internal fun renderBinaryAsHexLiteral(value: ByteArray): String =
+    BlobColumnType().nonNullValueToString(ExposedBlob(value))
+
+/**
  * Binary column for storing binary strings of variable and _unlimited_ length.
  */
 open class BasicBinaryColumnType : ColumnType<ByteArray>() {
@@ -1059,10 +1065,7 @@ open class BasicBinaryColumnType : ColumnType<ByteArray>() {
         else -> error("Unexpected value $value of type ${value::class.qualifiedName}")
     }
 
-    /**
-     * Renders the value as a dialect-specific hex literal, so that raw bytes never appear in rendered SQL text.
-     */
-    override fun nonNullValueToString(value: ByteArray): String = BlobColumnType().nonNullValueToString(ExposedBlob(value))
+    override fun nonNullValueToString(value: ByteArray): String = renderBinaryAsHexLiteral(value)
 }
 
 /**
