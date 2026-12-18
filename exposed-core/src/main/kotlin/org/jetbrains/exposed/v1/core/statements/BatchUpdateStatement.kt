@@ -4,6 +4,7 @@ import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.Expression
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.InternalApi
+import org.jetbrains.exposed.v1.core.QueryBuilder
 import org.jetbrains.exposed.v1.core.Transaction
 import org.jetbrains.exposed.v1.core.dao.id.CompositeID
 import org.jetbrains.exposed.v1.core.dao.id.CompositeIdTable
@@ -46,8 +47,6 @@ open class BatchUpdateStatement(val table: IdTable<*>) : UpdateStatement(table, 
         data.add(id to values)
     }
 
-    override fun <T, S : T?> update(column: Column<T>, value: Expression<S>) = error("Expressions unsupported in batch update")
-
     override fun prepareSQL(transaction: Transaction, prepared: Boolean): String {
         val updateSql = super.prepareSQL(transaction, prepared)
         val idEqCondition = if (table is CompositeIdTable) {
@@ -58,10 +57,44 @@ open class BatchUpdateStatement(val table: IdTable<*>) : UpdateStatement(table, 
         return "$updateSql WHERE $idEqCondition"
     }
 
-    override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> = data.map { (id, row) ->
-        val idArgs = (id.value as? CompositeID)?.values?.map {
-            it.key.columnType to it.value
-        } ?: listOf(table.id.columnType to id)
-        firstDataSet.map { it.first.columnType to row[it.first] } + idArgs
+    /**
+     * Returns the arguments of each batched row.
+     *
+     * The SQL of this statement is rendered once, from the first row in [data], and reused for every row.
+     * So any value that is an [Expression] must render the same SQL in every row, so that only the bound arguments
+     * differ between rows (for example, `amount + 10` and `amount + 20`, but not `amount + 10` and `amount * 2`).
+     *
+     * @throws BatchDataInconsistentException If a column's value renders different SQL in a row than in the first row.
+     */
+    override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> {
+        val firstRow = data.firstOrNull()?.second ?: return emptyList()
+        val columns = firstDataSet.map { it.first }
+        val firstRowSql = HashMap<Column<*>, String>()
+
+        return data.mapIndexed { rowIndex, (id, row) ->
+            val builder = QueryBuilder(true)
+            columns.forEach { column ->
+                val value = row[column]
+                val firstValue = firstRow[column]
+                if (rowIndex > 0 && (value is Expression<*> || firstValue is Expression<*>)) {
+                    val expectedSql = firstRowSql.getOrPut(column) { renderArgument(column, firstValue) }
+                    val actualSql = renderArgument(column, value)
+                    if (actualSql != expectedSql) {
+                        throw BatchDataInconsistentException(
+                            "Batch update row at index $rowIndex sets column $column to SQL `$actualSql`, " +
+                                "but the first row sets it to `$expectedSql`. All rows must use the same SQL shape."
+                        )
+                    }
+                }
+                builder.registerArgument(column, value)
+            }
+            val idArgs = (id.value as? CompositeID)?.values?.map {
+                it.key.columnType to it.value
+            } ?: listOf(table.id.columnType to id)
+            builder.args + idArgs
+        }
     }
+
+    private fun renderArgument(column: Column<*>, value: Any?): String =
+        QueryBuilder(true).apply { registerArgument(column, value) }.toString()
 }
