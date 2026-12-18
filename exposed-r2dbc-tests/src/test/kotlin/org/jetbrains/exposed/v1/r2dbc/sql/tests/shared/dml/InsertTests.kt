@@ -210,6 +210,37 @@ class InsertTests : R2dbcDatabaseTestsBase() {
         }
     }
 
+    /* #1012 batch inserts that return generated keys fail on SQL Server tables with enabled triggers */
+    @Test
+    fun testBatchInsertIntoSQLServerTableWithTrigger() {
+        val products = object : IntIdTable("triggered_products") {
+            val name = varchar("name", 50)
+        }
+        val alerts = object : IntIdTable("triggered_product_alerts") {
+            val name = varchar("name", 50)
+        }
+
+        withTables(excludeSettings = TestDB.ALL - TestDB.SQLSERVER, products, alerts) {
+            exec(
+                """
+                    CREATE TRIGGER triggered_products_alert ON ${products.nameInDatabaseCase()}
+                    AFTER INSERT AS
+                    INSERT INTO ${alerts.nameInDatabaseCase()} (${alerts.name.name})
+                    SELECT i.${products.name.name} FROM inserted i
+                """.trimIndent()
+            )
+
+            val names = listOf("a", "b", "c")
+            val inserted = products.batchInsert(names) { name ->
+                this[products.name] = name
+            }
+            val storedIds = products.selectAll().toList().associate { it[products.name] to it[products.id] }
+            assertEqualLists(names.map(storedIds::getValue), inserted.map { it[products.id] })
+
+            assertEquals(3L, alerts.selectAll().count())
+        }
+    }
+
     @Test
     fun testBatchInsertKeepsGeneratedKeysPairedWithInputRows() {
         val tester = object : Table("generated_key_order") {
