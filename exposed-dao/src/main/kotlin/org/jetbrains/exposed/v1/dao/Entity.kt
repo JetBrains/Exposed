@@ -89,7 +89,7 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
     val writeValues = LinkedHashMap<Column<Any?>, Any?>()
 
     @Suppress("VariableNaming")
-    internal var _lastUpdateValues: Map<Column<Any?>, Any?> = emptyMap()
+    private var _lastUpdateValues: Map<Column<Any?>, Any?> = emptyMap()
 
     /**
      * The column-value mappings that the most recent flushed update of this [Entity] instance sent to the database
@@ -101,6 +101,10 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
      */
     val lastUpdateValues: Map<Column<Any?>, Any?>
         get() = _lastUpdateValues
+
+    internal fun discardLastUpdateValues() {
+        _lastUpdateValues = emptyMap()
+    }
 
     @Suppress("VariableNaming")
     var _readValues: ResultRow? = null
