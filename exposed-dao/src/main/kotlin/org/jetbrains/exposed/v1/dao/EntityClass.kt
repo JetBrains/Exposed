@@ -165,6 +165,13 @@ abstract class EntityClass<ID : Any, out T : Entity<ID>>(
     fun testCache(id: EntityID<ID>): T? = warmCache().find(this, id)
 
     /**
+     * Searches the current [EntityCache] for an [Entity] by its raw [id] value.
+     *
+     * @return The entity that has this id value, or `null` if no entity was found.
+     */
+    fun testCache(id: ID): T? = testCache(DaoEntityID(id, table))
+
+    /**
      * Searches the current [EntityCache] for all [Entity] instances that match the provided [cacheCheckCondition].
      *
      * @return A sequence of matching entities found.

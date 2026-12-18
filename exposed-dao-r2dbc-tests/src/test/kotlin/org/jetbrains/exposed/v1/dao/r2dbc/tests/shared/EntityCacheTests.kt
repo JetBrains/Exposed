@@ -32,6 +32,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertNull
 import java.sql.SQLException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
@@ -107,6 +108,20 @@ class EntityCacheTests : R2dbcDatabaseTestsBase() {
             assertEquals(entity, TestEntity.testCache(entity.id))
             commit()
             assertEquals(entity, TestEntity.testCache(entity.id))
+        }
+    }
+
+    /* #1276 EntityClass#testCache should accept a raw id value, like EntityClass#get */
+    @Test
+    fun testTestCacheFindsEntityByRawIdValue() {
+        withTables(TestTable) {
+            val entity = TestEntity.newSuspend {
+                value = Random.nextInt()
+            }
+
+            assertEquals(entity, TestEntity.testCache(entity.id.value))
+            assertEquals(entity, TestEntity.testCache(entity.id))
+            assertNull(TestEntity.testCache(entity.id.value + 1))
         }
     }
 

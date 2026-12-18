@@ -160,6 +160,7 @@ public abstract class org/jetbrains/exposed/v1/dao/r2dbc/EntityClass {
 	public static synthetic fun reload$default (Lorg/jetbrains/exposed/v1/dao/r2dbc/EntityClass;Lorg/jetbrains/exposed/v1/dao/r2dbc/Entity;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun removeFromCache (Lorg/jetbrains/exposed/v1/dao/r2dbc/Entity;)V
 	public fun searchQuery (Lorg/jetbrains/exposed/v1/core/Op;)Lorg/jetbrains/exposed/v1/r2dbc/Query;
+	public final fun testCache (Ljava/lang/Object;)Lorg/jetbrains/exposed/v1/dao/r2dbc/Entity;
 	public final fun testCache (Lorg/jetbrains/exposed/v1/core/dao/id/EntityID;)Lorg/jetbrains/exposed/v1/dao/r2dbc/Entity;
 	public final fun transform (Lorg/jetbrains/exposed/v1/core/Column;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Lorg/jetbrains/exposed/v1/dao/r2dbc/EntityFieldWithTransform;
 	public final fun transform (Lorg/jetbrains/exposed/v1/core/Column;Lorg/jetbrains/exposed/v1/core/ColumnTransformer;)Lorg/jetbrains/exposed/v1/dao/r2dbc/EntityFieldWithTransform;

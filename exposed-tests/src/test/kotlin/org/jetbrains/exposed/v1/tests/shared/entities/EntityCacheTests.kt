@@ -31,6 +31,7 @@ import java.sql.Connection.TRANSACTION_SERIALIZABLE
 import java.sql.SQLException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
+import kotlin.test.assertNull
 
 class EntityCacheTests : DatabaseTestsBase() {
 
@@ -197,6 +198,20 @@ class EntityCacheTests : DatabaseTestsBase() {
             assertEquals(entity, TestEntity.testCache(entity.id))
             commit()
             assertEquals(entity, TestEntity.testCache(entity.id))
+        }
+    }
+
+    /* #1276 EntityClass#testCache should accept a raw id value, like EntityClass#get */
+    @Test
+    fun testTestCacheFindsEntityByRawIdValue() {
+        withTables(TestTable) {
+            val entity = TestEntity.new {
+                value = Random.nextInt()
+            }
+
+            assertEquals(entity, TestEntity.testCache(entity.id.value))
+            assertEquals(entity, TestEntity.testCache(entity.id))
+            assertNull(TestEntity.testCache(entity.id.value + 1))
         }
     }
 
