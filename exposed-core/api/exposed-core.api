@@ -3326,8 +3326,6 @@ public class org/jetbrains/exposed/v1/core/statements/BatchUpdateStatement : org
 	public fun getFirstDataSet ()Ljava/util/List;
 	public final fun getTable ()Lorg/jetbrains/exposed/v1/core/dao/id/IdTable;
 	public fun prepareSQL (Lorg/jetbrains/exposed/v1/core/Transaction;Z)Ljava/lang/String;
-	public fun update (Lorg/jetbrains/exposed/v1/core/Column;Lorg/jetbrains/exposed/v1/core/Expression;)Ljava/lang/Void;
-	public synthetic fun update (Lorg/jetbrains/exposed/v1/core/Column;Lorg/jetbrains/exposed/v1/core/Expression;)V
 }
 
 public class org/jetbrains/exposed/v1/core/statements/BatchUpsertStatement : org/jetbrains/exposed/v1/core/statements/BatchInsertStatement, org/jetbrains/exposed/v1/core/statements/UpsertBuilder {

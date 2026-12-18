@@ -3,6 +3,7 @@ package org.jetbrains.exposed.v1.tests.shared.dml
 import org.jetbrains.exposed.v1.core.*
 import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
 import org.jetbrains.exposed.v1.core.dao.id.LongIdTable
+import org.jetbrains.exposed.v1.core.statements.BatchDataInconsistentException
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
 import org.jetbrains.exposed.v1.exceptions.UnsupportedByDialectException
 import org.jetbrains.exposed.v1.jdbc.*
@@ -11,6 +12,7 @@ import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
 import org.jetbrains.exposed.v1.tests.TestDB
 import org.jetbrains.exposed.v1.tests.currentDialectMetadataTest
 import org.jetbrains.exposed.v1.tests.currentTestDB
+import org.jetbrains.exposed.v1.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.tests.shared.assertEquals
 import org.jetbrains.exposed.v1.tests.shared.expectException
 import org.junit.jupiter.api.Test
@@ -272,7 +274,41 @@ class UpdateTests : DatabaseTestsBase() {
             assertEquals(2, updated)
 
             val result = tester.selectAll().orderBy(tester.id).map { it[tester.name] to it[tester.amount] }
-            assertEquals(listOf("a2" to 11, "b2" to 22), result)
+            assertEqualLists(result, listOf("a2" to 11, "b2" to 22))
+        }
+    }
+
+    @Test
+    fun testBatchUpdateWithMismatchedExpressionShapes() {
+        val tester = object : IntIdTable("batch_update_expr_tester") {
+            val amount = integer("amount")
+        }
+
+        withTables(tester) {
+            val id1 = tester.insertAndGetId { it[amount] = 1 }
+            val id2 = tester.insertAndGetId { it[amount] = 2 }
+
+            // different expressions in the same column
+            expectException<BatchDataInconsistentException> {
+                BatchUpdateBlockingExecutable(BatchUpdateStatement(tester)).apply {
+                    statement.addBatch(id1)
+                    statement[tester.amount] = tester.amount + 10
+                    statement.addBatch(id2)
+                    statement[tester.amount] = tester.amount * 2
+                }.execute(this)
+            }
+
+            // plain value in one row, expression in another
+            expectException<BatchDataInconsistentException> {
+                BatchUpdateBlockingExecutable(BatchUpdateStatement(tester)).apply {
+                    statement.addBatch(id1)
+                    statement[tester.amount] = 5
+                    statement.addBatch(id2)
+                    statement[tester.amount] = tester.amount + 1
+                }.execute(this)
+            }
+
+            assertEqualLists(tester.selectAll().orderBy(tester.id).map { it[tester.amount] }, listOf(1, 2))
         }
     }
 }
