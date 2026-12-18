@@ -16,6 +16,7 @@ import org.jetbrains.exposed.v1.core.vendors.OracleDialect
 import org.jetbrains.exposed.v1.core.vendors.inProperCase
 import org.jetbrains.exposed.v1.dao.IntEntity
 import org.jetbrains.exposed.v1.dao.IntEntityClass
+import org.jetbrains.exposed.v1.dao.flushCache
 import org.jetbrains.exposed.v1.datetime.CurrentTimestamp
 import org.jetbrains.exposed.v1.datetime.XCurrentTimestamp
 import org.jetbrains.exposed.v1.datetime.timestamp
@@ -249,7 +250,8 @@ class InsertTests : DatabaseTestsBase() {
             }
 
             assertEquals(cityNames.size, allCities.size)
-            val insertLogs = logCaptor.debugLogs.filter { it.startsWith("INSERT ", ignoreCase = true) }
+            // SQL Server wraps a batch insert that returns generated keys in other statements
+            val insertLogs = logCaptor.debugLogs.mapNotNull { log -> log.split("; ").firstOrNull { it.startsWith("INSERT ", ignoreCase = true) } }
             assertEquals(1, insertLogs.size, "Expected a single collapsed multi-row INSERT, got: $insertLogs")
             assertEquals(
                 cityNames.joinToString { "('$it')" },
@@ -594,6 +596,49 @@ class InsertTests : DatabaseTestsBase() {
 
         var name by OrderedDataTable.name
         var order by OrderedDataTable.order
+    }
+
+    private object TriggeredProducts : IntIdTable("triggered_products") {
+        val name = varchar("name", 50)
+    }
+
+    private object TriggeredProductAlerts : IntIdTable("triggered_product_alerts") {
+        val name = varchar("name", 50)
+    }
+
+    class TriggeredProduct(id: EntityID<Int>) : IntEntity(id) {
+        companion object : IntEntityClass<TriggeredProduct>(TriggeredProducts)
+
+        var name by TriggeredProducts.name
+    }
+
+    /* #1012 batch inserts that return generated keys fail on SQL Server tables with enabled triggers */
+    @Test
+    fun testBatchInsertIntoSQLServerTableWithTrigger() {
+        withTables(excludeSettings = TestDB.ALL - TestDB.SQLSERVER, TriggeredProducts, TriggeredProductAlerts) {
+            exec(
+                """
+                    CREATE TRIGGER triggered_products_alert ON ${TriggeredProducts.nameInDatabaseCase()}
+                    AFTER INSERT AS
+                    INSERT INTO ${TriggeredProductAlerts.nameInDatabaseCase()} (${TriggeredProductAlerts.name.name})
+                    SELECT i.${TriggeredProducts.name.name} FROM inserted i
+                """.trimIndent()
+            )
+
+            val names = listOf("a", "b", "c")
+            val inserted = TriggeredProducts.batchInsert(names) { name ->
+                this[TriggeredProducts.name] = name
+            }
+            val storedIds = TriggeredProducts.selectAll().associate { it[TriggeredProducts.name] to it[TriggeredProducts.id] }
+            assertEqualLists(names.map(storedIds::getValue), inserted.map { it[TriggeredProducts.id] })
+
+            // DAO inserts are flushed with a batch insert that needs the generated ids
+            val entities = listOf("d", "e").map { TriggeredProduct.new { name = it } }
+            flushCache()
+            assertEqualLists(listOf("d", "e"), entities.map { TriggeredProduct[it.id].name })
+
+            assertEquals(5L, TriggeredProductAlerts.selectAll().count())
+        }
     }
 
     // https://github.com/JetBrains/Exposed/issues/192
