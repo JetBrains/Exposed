@@ -72,6 +72,23 @@ class FetchBatchedResultsTests : R2dbcDatabaseTestsBase() {
     }
 
     @Test
+    fun testFetchBatchedResultsWithOffset() {
+        val cities = DMLTestsData.Cities
+        withTables(cities) { testDb ->
+            val names = List(10) { UUID.randomUUID().toString() }
+            // Oracle throws: Batch execution returning generated values is not supported
+            cities.batchInsert(names, shouldReturnGeneratedValues = testDb != TestDB.ORACLE) { name -> this[cities.name] = name }
+
+            val batches = cities.selectAll().offset(3)
+                .fetchBatchedResults(batchSize = 3)
+                .mapNotNull { it.toCityNameList().ifEmpty { null } }
+                .toList()
+
+            assertEqualLists(batches, names.drop(3).chunked(3))
+        }
+    }
+
+    @Test
     fun `when batch size is greater than the amount of available items, fetchBatchedResults should return 1 batch`() {
         val cities = DMLTestsData.Cities
         withTables(cities) { testDb ->

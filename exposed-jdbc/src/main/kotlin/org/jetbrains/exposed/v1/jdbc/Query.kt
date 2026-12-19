@@ -135,6 +135,7 @@ open class Query(
      * until the amount of results retrieved from the database is less than [batchSize].
      *
      * This query's [FieldSet] will be ordered by the first auto-increment column.
+     * If an `OFFSET` clause is set, it is only applied to the first batch.
      *
      * @param batchSize Size of each sub-collection to return.
      * @param sortOrder Order in which the results should be retrieved.
@@ -166,8 +167,9 @@ open class Query(
             override fun iterator(): Iterator<Iterable<ResultRow>> {
                 return iterator {
                     var lastOffset = if (fetchInAscendingOrder) 0L else null
+                    var rowsToSkip = offset
                     while (true) {
-                        val query = this@Query.copy().adjustWhere {
+                        val query = this@Query.copy().offset(rowsToSkip).adjustWhere {
                             lastOffset?.let { lastOffset ->
                                 whereOp and if (fetchInAscendingOrder) {
                                     when (autoIncColumn.columnType) {
@@ -205,6 +207,8 @@ open class Query(
 
                         if (results.size < batchSize) break
 
+                        // The next batch starts after the last retrieved row, so the offset must not skip rows again.
+                        rowsToSkip = 0
                         lastOffset = toLong(results.last()[autoIncColumn]!!)
                     }
                 }

@@ -140,6 +140,7 @@ open class Query(
      * until the amount of results retrieved from the database is less than [batchSize].
      *
      * This query's [FieldSet] will be ordered by the first auto-increment column.
+     * If an `OFFSET` clause is set, it is only applied to the first batch.
      *
      * **Note:** There is a possibility that the final batched sub-collection emitted may be empty, as the flow of results
      * cannot be pre-checked before being yielded. Whether the amount of results retrieved is less than the provided batch
@@ -172,8 +173,9 @@ open class Query(
         return object : Flow<Flow<ResultRow>> {
             override suspend fun collect(collector: FlowCollector<Flow<ResultRow>>) {
                 var lastOffset = if (fetchInAscendingOrder) 0L else null
+                var rowsToSkip = offset
                 while (true) {
-                    val query = this@Query.copy().adjustWhere {
+                    val query = this@Query.copy().offset(rowsToSkip).adjustWhere {
                         lastOffset?.let { lastOffset ->
                             whereOp and if (fetchInAscendingOrder) {
                                 when (autoIncColumn.columnType) {
@@ -213,6 +215,8 @@ open class Query(
 
                     if (resultCount < batchSize) break
 
+                    // The next batch starts after the last retrieved row, so the offset must not skip rows again.
+                    rowsToSkip = 0
                     lastResult?.let {
                         lastOffset = toLong(it[autoIncColumn]!!)
                     }
