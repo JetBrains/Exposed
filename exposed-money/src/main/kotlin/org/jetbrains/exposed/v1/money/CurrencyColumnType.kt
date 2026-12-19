@@ -3,7 +3,6 @@ package org.jetbrains.exposed.v1.money
 import org.jetbrains.exposed.v1.core.Column
 import org.jetbrains.exposed.v1.core.ColumnType
 import org.jetbrains.exposed.v1.core.Table
-import org.jetbrains.exposed.v1.core.VarCharColumnType
 import org.jetbrains.exposed.v1.core.vendors.currentDialect
 import javax.money.CurrencyUnit
 import javax.money.Monetary
@@ -46,11 +45,8 @@ class CurrencyColumnType : ColumnType<CurrencyUnit>() {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (javaClass != other?.javaClass) return false
-        if (!super.equals(other)) return false
-
-        other as VarCharColumnType
-
-        return COLUMN_LENGTH == other.colLength
+        // COLUMN_LENGTH is a constant, so two instances differ only in what the superclass compares (nullability)
+        return super.equals(other)
     }
 
     override fun hashCode(): Int {
