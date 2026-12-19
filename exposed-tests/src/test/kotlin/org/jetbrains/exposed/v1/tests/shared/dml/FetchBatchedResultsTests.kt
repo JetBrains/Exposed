@@ -61,6 +61,21 @@ class FetchBatchedResultsTests : DatabaseTestsBase() {
     }
 
     @Test
+    fun testFetchBatchedResultsWithOffset() {
+        val cities = DMLTestsData.Cities
+        withTables(cities) {
+            val names = List(10) { UUID.randomUUID().toString() }
+            cities.batchInsert(names) { name -> this[cities.name] = name }
+
+            val batches = cities.selectAll().offset(3)
+                .fetchBatchedResults(batchSize = 3)
+                .toList().map { it.toCityNameList() }
+
+            assertEqualLists(batches, names.drop(3).chunked(3))
+        }
+    }
+
+    @Test
     fun `when batch size is greater than the amount of available items, fetchBatchedResults should return 1 batch`() {
         val cities = DMLTestsData.Cities
         withTables(cities) {
