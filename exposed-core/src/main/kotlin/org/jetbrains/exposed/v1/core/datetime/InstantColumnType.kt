@@ -101,7 +101,8 @@ abstract class InstantColumnType<T> : ColumnType<T>(), IDateColumnType {
     }
 
     override fun notNullValueToDB(value: T & Any): Any {
-        val localDateTime = toInstant(value).toLocalDateTime(TimeZone.currentSystemDefault())
+        val instant = toInstant(value)
+        val localDateTime = instant.toLocalDateTime(TimeZone.currentSystemDefault())
 
         @OptIn(InternalApi::class)
         @Suppress("MagicNumber")
@@ -117,7 +118,9 @@ abstract class InstantColumnType<T> : ColumnType<T>(), IDateColumnType {
                     MYSQL_TIMESTAMP_FORMAT.formatAndTrimStart(localDateTime)
                 }
             }
-            else -> localDateTime.toSqlTimestamp()
+            // Build the Timestamp from the instant directly: going through the system-default LocalDateTime
+            // is ambiguous during a DST fall-back overlap and would shift the value by the DST offset.
+            else -> Timestamp(instant.toEpochMilliseconds()).apply { nanos = instant.nanosecondsOfSecond }
         }
     }
 

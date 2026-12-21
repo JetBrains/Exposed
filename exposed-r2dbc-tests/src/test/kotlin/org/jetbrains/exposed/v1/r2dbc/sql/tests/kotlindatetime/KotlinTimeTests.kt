@@ -658,6 +658,32 @@ class KotlinTimeTests : R2dbcDatabaseTestsBase() {
             assertEquals(preEpoch, tester.selectAll().single()[tester.datetime])
         }
     }
+
+    /**
+     * Regression test for EXPOSED-980.
+     *
+     * `2044-10-30T01:18:43Z` falls in the hour repeated when Central Europe leaves daylight saving time
+     * (02:18:43 local time exists twice). Converting the instant to a `java.sql.Timestamp` through a
+     * system-default `LocalDateTime` picked the earlier (summer time) offset and shifted the value by one hour.
+     *
+     * MySQL 5 is excluded because its parameter value is a local date-time string, not a `Timestamp`.
+     */
+    @Test
+    fun testInstantToDBDuringDstOverlap() {
+        val originalTimeZone = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Berlin"))
+
+            withDb(excludeSettings = listOf(TestDB.MYSQL_V5)) {
+                val columnType = KotlinInstantColumnType()
+                val inOverlap = Instant.parse("2044-10-30T01:18:43.171872805Z")
+
+                assertEquals(inOverlap, columnType.valueFromDB(columnType.notNullValueToDB(inOverlap)))
+            }
+        } finally {
+            java.util.TimeZone.setDefault(originalTimeZone)
+        }
+    }
 }
 
 fun <T> assertEqualDateTime(d1: T?, d2: T?) {
