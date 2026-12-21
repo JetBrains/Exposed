@@ -1,7 +1,12 @@
 package org.jetbrains.exposed.v1.dao.r2dbc.tests.shared
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.ReferenceOption
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
@@ -20,9 +25,11 @@ import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
 import org.jetbrains.exposed.v1.r2dbc.SizedCollection
 import org.jetbrains.exposed.v1.r2dbc.tests.R2dbcDatabaseTestsBase
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEqualCollections
+import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEquals
 import org.jetbrains.exposed.v1.r2dbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 
 object EntityHookTestData {
@@ -366,6 +373,60 @@ class EntityHookTest : R2dbcDatabaseTestsBase() {
             user.flush()
 
             assertEquals(2, hookCalls)
+        }
+    }
+
+    @Test
+    fun testWithHookIsNotAlertedAboutChangesFromOtherCoroutines() {
+        withTables(EntityHookTestData.User.table) {
+            commit()
+            val database = db
+            val changedNames = CopyOnWriteArrayList<String?>()
+
+            withHook({ changedNames += it.toEntity(EntityHookTestData.User)?.name }) {
+                // an unrelated coroutine, not started by the withHook block
+                CoroutineScope(Dispatchers.Default).async {
+                    suspendTransaction(database) {
+                        EntityHookTestData.User.newSuspend {
+                            name = "other"
+                            age = 1
+                        }
+                    }
+                }.await()
+
+                EntityHookTestData.User.newSuspend {
+                    name = "own"
+                    age = 2
+                }
+            }
+
+            assertEqualLists(changedNames, "own")
+        }
+    }
+
+    @Test
+    fun testFailingWithHookDoesNotFailTransactionsOfOtherCoroutines() {
+        withTables(EntityHookTestData.User.table) {
+            commit()
+            val database = db
+
+            val otherResult = withHook({ error("hook failed") }) {
+                CoroutineScope(Dispatchers.Default).async {
+                    runCatching {
+                        suspendTransaction(database) {
+                            EntityHookTestData.User.newSuspend {
+                                name = "other"
+                                age = 1
+                            }
+                        }
+                        Unit
+                    }
+                }.await()
+            }
+
+            // rethrows the exception if the hook failed the other coroutine's transaction
+            otherResult.getOrThrow()
+            assertEqualLists(EntityHookTestData.User.all().map { it.name }.toList(), "other")
         }
     }
 }
