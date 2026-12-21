@@ -12,8 +12,11 @@ import org.jetbrains.exposed.v1.jdbc.transactions.TransactionManager
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
 import org.jetbrains.exposed.v1.tests.shared.assertEqualCollections
+import org.jetbrains.exposed.v1.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.tests.shared.assertEquals
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 
 object EntityHookTestData {
     object Users : IntIdTable() {
@@ -358,6 +361,65 @@ class EntityHookTest : DatabaseTestsBase() {
             user.flush()
 
             assertEquals(2, hookCalls)
+        }
+    }
+
+    @Test
+    fun testWithHookIsNotAlertedAboutChangesFromOtherThreads() {
+        withTables(EntityHookTestData.User.table) {
+            commit()
+            val database = db
+            val changedNames = CopyOnWriteArrayList<String?>()
+            val hookThreads = CopyOnWriteArrayList<Thread>()
+
+            withHook({
+                hookThreads += Thread.currentThread()
+                changedNames += it.toEntity(EntityHookTestData.User)?.name
+            }) {
+                thread {
+                    transaction(database) {
+                        EntityHookTestData.User.new {
+                            name = "other"
+                            age = 1
+                        }
+                    }
+                }.join()
+
+                EntityHookTestData.User.new {
+                    name = "own"
+                    age = 2
+                }
+            }
+
+            assertEqualLists(changedNames, "own")
+            assertEqualLists(hookThreads, Thread.currentThread())
+        }
+    }
+
+    @Test
+    fun testFailingWithHookDoesNotFailTransactionsOfOtherThreads() {
+        withTables(EntityHookTestData.User.table) {
+            commit()
+            val database = db
+            var otherResult: Result<Unit>? = null
+
+            withHook({ error("hook failed") }) {
+                thread {
+                    otherResult = runCatching {
+                        transaction(database) {
+                            EntityHookTestData.User.new {
+                                name = "other"
+                                age = 1
+                            }
+                        }
+                        Unit
+                    }
+                }.join()
+            }
+
+            // rethrows the exception if the hook failed the other thread's transaction
+            otherResult!!.getOrThrow()
+            assertEqualLists(EntityHookTestData.User.all().map { it.name }, "other")
         }
     }
 }

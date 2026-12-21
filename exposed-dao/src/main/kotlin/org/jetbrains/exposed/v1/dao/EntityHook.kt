@@ -55,6 +55,9 @@ private val Transaction.unprocessedEvents: Deque<EntityChange> by transactionSco
 private val Transaction.entityEvents: Deque<EntityChange> by transactionScope { ConcurrentLinkedDeque() }
 private val entitySubscribers = ConcurrentLinkedQueue<(EntityChange) -> Unit>()
 
+/** Actions registered via [withHook] on the current thread, active only until their `body` block returns. */
+private val scopedEntitySubscribers = ThreadLocal<List<(EntityChange) -> Unit>>()
+
 /**
  * Class responsible for providing functions that expose [EntityChange] state logic and entity lifecycle features
  * for alerting triggers or customizing additional functionality.
@@ -94,7 +97,7 @@ private var isProcessingEventsLaunched by transactionScope { false }
 
 /**
  * Triggers alerts for all unprocessed entity events using any state-change actions previously registered
- * via [EntityHook.subscribe].
+ * via [EntityHook.subscribe], as well as any actions registered via [withHook] on the current thread.
  */
 fun Transaction.alertSubscribers() {
     if (isProcessingEventsLaunched) return
@@ -103,6 +106,7 @@ fun Transaction.alertSubscribers() {
             isProcessingEventsLaunched = true
             val event = unprocessedEvents.pollFirst() ?: break
             entitySubscribers.forEach { it(event) }
+            scopedEntitySubscribers.get()?.forEach { it(event) }
         } finally {
             isProcessingEventsLaunched = false
         }
@@ -115,16 +119,20 @@ fun Transaction.registeredChanges() = entityEvents.toList()
 /**
  * Calls the specified function [body] with the given state-change [action], registers the action, and returns its result.
  *
+ * The [action] is only registered for the current thread, so it is alerted only about entity changes
+ * made on this thread while [body] runs, and not about changes made concurrently by other threads.
  * The [action] will be unregistered at the end of the call to the [body] block.
+ * Use [EntityHook.subscribe] to register an action for changes made by all threads.
  */
 fun <T> withHook(action: (EntityChange) -> Unit, body: () -> T): T {
-    EntityHook.subscribe(action)
+    val previous = scopedEntitySubscribers.get()
+    scopedEntitySubscribers.set(previous.orEmpty() + action)
     try {
         return body().apply {
             @OptIn(InternalApi::class)
             (currentTransactionOrNull() as? JdbcTransaction?)?.commit()
         }
     } finally {
-        EntityHook.unsubscribe(action)
+        if (previous == null) scopedEntitySubscribers.remove() else scopedEntitySubscribers.set(previous)
     }
 }
