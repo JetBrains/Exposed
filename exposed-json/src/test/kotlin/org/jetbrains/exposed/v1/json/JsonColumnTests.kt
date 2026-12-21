@@ -55,6 +55,18 @@ class JsonColumnTests : DatabaseTestsBase() {
         }
     }
 
+    /* EXPOSED-1122 */
+    @Test
+    fun testJsonLiteralWithSingleQuotes() {
+        withJsonTable { tester, _, _, _ ->
+            val dataWithQuotes = DataHolder(User("O'Brien \"The Knife\" O'Neil", "It's a back\\slash's"), 10, true, "Apo'strophe")
+
+            // the quotes in the serialized JSON are data: they must not break out of the SQL literal
+            val literal = tester.jsonColumn.asLiteral(dataWithQuotes)
+            assertEquals(dataWithQuotes, tester.select(literal).first()[literal])
+        }
+    }
+
     @Test
     fun testSelectWithSliceExtract() {
         withJsonTable(exclude = TestDB.ALL_H2_V2) { tester, user1, data1, _ ->
