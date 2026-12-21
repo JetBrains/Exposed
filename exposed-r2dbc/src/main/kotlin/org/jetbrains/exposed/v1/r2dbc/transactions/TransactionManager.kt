@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabaseConfig
 import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
 import org.jetbrains.exposed.v1.r2dbc.statements.api.R2dbcExposedConnection
+import org.jetbrains.exposed.v1.r2dbc.withTransactionContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 
@@ -181,11 +182,18 @@ class TransactionManager(
 
         private var connectionLazy: R2dbcExposedConnection<*>? = null
 
+        @OptIn(InternalApi::class)
         @Suppress("NestedBlockDepth")
         private suspend fun getConnection(): R2dbcExposedConnection<*> = outerTransaction?.connection()
-            ?.also {
+            ?.also { connection ->
                 if (useSavePoints) {
-                    savepoint = it.setSavepoint(savepointName)
+                    val interceptors = R2dbcTransaction.globalInterceptors
+                    if (interceptors.isNotEmpty()) {
+                        withTransactionContext(outerTransaction) {
+                            interceptors.forEach { it.beforeSavepoint(outerTransaction) }
+                        }
+                    }
+                    savepoint = connection.setSavepoint(savepointName)
                 }
             }
             ?: db.connector().apply {

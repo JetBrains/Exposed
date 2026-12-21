@@ -101,6 +101,7 @@ open class R2dbcTransaction(
     override suspend fun commit() {
         @OptIn(InternalApi::class)
         withTransactionContext(this) {
+            checkCanCommit()
             val dataToStore = HashMap<Key<*>, Any?>()
             globalInterceptors.forEach {
                 dataToStore.putAll(it.keepUserDataInTransactionStoreOnCommit(userdata))
@@ -110,6 +111,8 @@ open class R2dbcTransaction(
                 dataToStore.putAll(it.keepUserDataInTransactionStoreOnCommit(userdata))
                 it.beforeCommit(this@R2dbcTransaction)
             }
+            // A subscriber or a later interceptor may have caught a nested failure during beforeCommit.
+            checkCanCommit()
             transactionImpl.commit()
             userdata.clear()
             userdata.putAll(dataToStore)
@@ -354,6 +357,20 @@ open class R2dbcTransaction(
                 globalInterceptors.add(suspendInterceptor)
             }
         }
+    }
+}
+
+private val rollbackCause = Key<Throwable>()
+
+/** Retains the first [cause] that prevents this transaction from committing until [R2dbcTransaction.rollback]. */
+@InternalApi
+fun R2dbcTransaction.markRollbackOnly(cause: Throwable) {
+    getOrCreate(rollbackCause) { cause }
+}
+
+private fun R2dbcTransaction.checkCanCommit() {
+    getUserData(rollbackCause)?.let { cause ->
+        throw IllegalStateException("A pending write failed. Roll back this transaction before committing.", cause)
     }
 }
 

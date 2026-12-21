@@ -350,6 +350,7 @@ public final class org/jetbrains/exposed/v1/r2dbc/R2dbcTransaction$Companion {
 }
 
 public final class org/jetbrains/exposed/v1/r2dbc/R2dbcTransactionKt {
+	public static final fun markRollbackOnly (Lorg/jetbrains/exposed/v1/r2dbc/R2dbcTransaction;Ljava/lang/Throwable;)V
 	public static final fun withTransactionContext (Lorg/jetbrains/exposed/v1/r2dbc/R2dbcTransaction;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -684,6 +685,7 @@ public class org/jetbrains/exposed/v1/r2dbc/statements/DeleteSuspendExecutable :
 }
 
 public abstract interface class org/jetbrains/exposed/v1/r2dbc/statements/GlobalSuspendStatementInterceptor : org/jetbrains/exposed/v1/r2dbc/statements/SuspendStatementInterceptor {
+	public fun beforeSavepoint (Lorg/jetbrains/exposed/v1/r2dbc/R2dbcTransaction;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class org/jetbrains/exposed/v1/r2dbc/statements/GlobalSuspendStatementInterceptor$DefaultImpls {
@@ -694,6 +696,7 @@ public final class org/jetbrains/exposed/v1/r2dbc/statements/GlobalSuspendStatem
 	public static fun beforeCommit (Lorg/jetbrains/exposed/v1/r2dbc/statements/GlobalSuspendStatementInterceptor;Lorg/jetbrains/exposed/v1/r2dbc/R2dbcTransaction;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun beforeExecution (Lorg/jetbrains/exposed/v1/r2dbc/statements/GlobalSuspendStatementInterceptor;Lorg/jetbrains/exposed/v1/r2dbc/R2dbcTransaction;Lorg/jetbrains/exposed/v1/core/statements/StatementContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun beforeRollback (Lorg/jetbrains/exposed/v1/r2dbc/statements/GlobalSuspendStatementInterceptor;Lorg/jetbrains/exposed/v1/r2dbc/R2dbcTransaction;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun beforeSavepoint (Lorg/jetbrains/exposed/v1/r2dbc/statements/GlobalSuspendStatementInterceptor;Lorg/jetbrains/exposed/v1/r2dbc/R2dbcTransaction;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun keepUserDataInTransactionStoreOnCommit (Lorg/jetbrains/exposed/v1/r2dbc/statements/GlobalSuspendStatementInterceptor;Ljava/util/Map;)Ljava/util/Map;
 }
 

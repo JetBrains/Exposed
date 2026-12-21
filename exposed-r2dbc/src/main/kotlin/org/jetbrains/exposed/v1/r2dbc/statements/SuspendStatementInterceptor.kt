@@ -1,5 +1,6 @@
 package org.jetbrains.exposed.v1.r2dbc.statements
 
+import org.jetbrains.exposed.v1.core.InternalApi
 import org.jetbrains.exposed.v1.core.Key
 import org.jetbrains.exposed.v1.core.statements.GlobalStatementInterceptor
 import org.jetbrains.exposed.v1.core.statements.StatementContext
@@ -68,7 +69,16 @@ interface SuspendStatementInterceptor {
 }
 
 /** Represents a [SuspendStatementInterceptor] that is loaded whenever a [R2dbcTransaction] instance is initialized. */
-interface GlobalSuspendStatementInterceptor : SuspendStatementInterceptor
+interface GlobalSuspendStatementInterceptor : SuspendStatementInterceptor {
+    /**
+     * Runs in [outerTransaction]'s context before a nested transaction first sets its savepoint.
+     * This lets pending writes reach the connection outside the nested rollback boundary.
+     * Interceptors run sequentially. Finish your own work before returning and avoid queuing
+     * writes that would require an earlier interceptor to run again.
+     */
+    @InternalApi
+    suspend fun beforeSavepoint(outerTransaction: R2dbcTransaction) {}
+}
 
 /**
  * Wrapper class to consolidate usage of core [StatementInterceptor] with R2DBC-specific [SuspendStatementInterceptor],

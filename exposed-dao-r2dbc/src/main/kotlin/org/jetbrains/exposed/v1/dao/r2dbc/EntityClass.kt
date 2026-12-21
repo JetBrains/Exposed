@@ -120,6 +120,7 @@ abstract class EntityClass<ID : Any, out T : Entity<ID>>(
      * - an explicit [flushCache] or [EntityCache.flush];
      * - any other statement executed in the same transaction — a query flushes the entities of the tables it
      *   reads, while an insert, update, upsert, delete or DDL statement flushes everything pending;
+     * - creation of a savepoint when a nested transaction first uses its connection, or
      * - the transaction's commit.
      *
      * Everything still pending for one table is written by a single batch statement, so scheduling several
