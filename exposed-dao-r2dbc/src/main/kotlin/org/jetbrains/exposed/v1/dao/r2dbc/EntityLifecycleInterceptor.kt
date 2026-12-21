@@ -8,6 +8,7 @@ import org.jetbrains.exposed.v1.core.statements.*
 import org.jetbrains.exposed.v1.core.targetTables
 import org.jetbrains.exposed.v1.core.transactions.transactionScope
 import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
+import org.jetbrains.exposed.v1.r2dbc.markRollbackOnly
 import org.jetbrains.exposed.v1.r2dbc.statements.GlobalSuspendStatementInterceptor
 import org.jetbrains.exposed.v1.r2dbc.statements.api.R2dbcPreparedStatementApi
 import org.jetbrains.exposed.v1.r2dbc.withTransactionContext
@@ -33,6 +34,11 @@ class EntityLifecycleInterceptor : GlobalSuspendStatementInterceptor {
 
     override fun keepUserDataInTransactionStoreOnCommit(userData: Map<Key<*>, Any?>): Map<Key<*>, Any?> {
         return userData.filterValues { it is EntityCache }
+    }
+
+    @InternalApi
+    override suspend fun beforeSavepoint(outerTransaction: R2dbcTransaction) {
+        outerTransaction.guardEnclosingFlush { entityCache.flushBeforeSavepoint() }
     }
 
     @Suppress("ComplexMethod")
@@ -139,9 +145,17 @@ private suspend fun R2dbcTransaction.flushChain(tables: Iterable<IdTable<*>>? = 
         if (scope === this) {
             scope.flushScope(tables)
         } else {
-            withTransactionContext(scope) { scope.flushScope(tables) }
+            withTransactionContext(scope) { scope.guardEnclosingFlush { flushScope(tables) } }
         }
     }
+}
+
+@OptIn(InternalApi::class)
+private inline fun R2dbcTransaction.guardEnclosingFlush(flush: R2dbcTransaction.() -> Unit) {
+    // The batch may already have left this scope's queue. Rolling back the child cannot restore it.
+    runCatching(flush)
+        .onFailure { cause -> markRollbackOnly(cause) }
+        .getOrThrow()
 }
 
 private suspend fun R2dbcTransaction.flushScope(tables: Iterable<IdTable<*>>?) {

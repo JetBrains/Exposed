@@ -10,12 +10,14 @@ import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
 import org.jetbrains.exposed.v1.dao.r2dbc.EntityChangeType
+import org.jetbrains.exposed.v1.dao.r2dbc.EntityHook
 import org.jetbrains.exposed.v1.dao.r2dbc.IntEntity
 import org.jetbrains.exposed.v1.dao.r2dbc.IntEntityClass
 import org.jetbrains.exposed.v1.dao.r2dbc.UuidEntity
 import org.jetbrains.exposed.v1.dao.r2dbc.UuidEntityClass
 import org.jetbrains.exposed.v1.dao.r2dbc.flushCache
 import org.jetbrains.exposed.v1.dao.r2dbc.registeredChanges
+import org.jetbrains.exposed.v1.r2dbc.ExposedR2dbcException
 import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.statements.SuspendStatementInterceptor
@@ -32,6 +34,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 @Tag(NOT_APPLICABLE_TO_JDBC)
@@ -202,11 +205,296 @@ class EntityNonSuspendNewTests : R2dbcDatabaseTestsBase() {
         withTables(Authors, configure = { useNestedTransactions = true }) {
             val author = Author.new { name = "author1" }
 
+            suspendTransaction { assertEquals("author1", author.name) }
+            assertNull(author.id._value, "a nested scope that never uses the connection should not flush the insert")
+
             // A query flushes the whole transaction chain, outermost scope first.
             val rowsSeenInNestedScope = suspendTransaction { Authors.selectAll().toList().size }
 
             assertEquals(1, rowsSeenInNestedScope)
             assertNotNull(author.id._value)
+        }
+    }
+
+    // EXPOSED-1180: a nested assignment was lost when the query flushed only the enclosing insert.
+    @Test
+    fun testNestedWriteToPendingInsertIsVisibleToQueriesAndCommitted() {
+        withTables(Tokens, configure = { useNestedTransactions = true }) {
+            val token = Token.new { label = "outer" }
+
+            suspendTransaction {
+                token.label = "inner"
+                assertEquals("inner", Tokens.selectAll().single()[Tokens.label])
+            }
+
+            commit()
+            assertEquals("inner", token.label)
+            assertEquals("inner", Tokens.selectAll().single()[Tokens.label])
+        }
+    }
+
+    @Test
+    fun testNestedRollbackKeepsPendingOuterInsert() {
+        withTables(Tokens, configure = { useNestedTransactions = true }) {
+            val token = Token.new { label = "outer" }
+
+            suspendTransaction {
+                token.label = "inner"
+                assertEquals("inner", Tokens.selectAll().single()[Tokens.label])
+                rollback()
+            }
+
+            assertEquals("outer", token.label)
+            assertEquals("outer", Tokens.selectAll().single()[Tokens.label])
+        }
+    }
+
+    @Test
+    fun testNestedCommitUpdatesPendingInsertWithDatabaseGeneratedId() {
+        withTables(Authors, configure = { useNestedTransactions = true }) {
+            val author = Author.new { name = "outer" }
+
+            suspendTransaction {
+                suspendTransaction {
+                    author.name = "inner"
+                }
+            }
+
+            commit()
+            assertEquals("inner", author.name)
+            assertEquals("inner", Authors.selectAll().single()[Authors.name])
+        }
+    }
+
+    @Test
+    fun testNestedRollbackAfterUnrelatedQueryKeepsPendingOuterInsert() {
+        withTables(Authors, Tokens, configure = { useNestedTransactions = true }) {
+            val token = Token.new { label = "outer" }
+
+            suspendTransaction {
+                Authors.selectAll().toList()
+                token.label = "inner"
+                assertEquals("inner", Tokens.selectAll().single()[Tokens.label])
+                rollback()
+            }
+
+            assertEquals("outer", token.label)
+            assertEquals("outer", Tokens.selectAll().single()[Tokens.label])
+        }
+    }
+
+    @Test
+    fun testNestedRollbackAfterConnectionAccessKeepsPendingOuterInsert() {
+        withTables(Tokens, configure = { useNestedTransactions = true }) {
+            val token = Token.new { label = "outer" }
+
+            suspendTransaction {
+                connection()
+                token.label = "inner"
+                assertEquals("inner", Tokens.selectAll().single()[Tokens.label])
+                rollback()
+            }
+
+            assertEquals("outer", token.label)
+            assertEquals("outer", Tokens.selectAll().single()[Tokens.label])
+        }
+    }
+
+    @Test
+    fun testNestedRollbackAfterUnrelatedQueryKeepsPendingOuterUpdate() {
+        withTables(Authors, Tokens, configure = { useNestedTransactions = true }) {
+            val token = Token.newSuspend { label = "original" }
+            token.label = "outer"
+
+            suspendTransaction {
+                Authors.selectAll().toList()
+                token.label = "inner"
+                assertEquals("inner", Tokens.selectAll().single()[Tokens.label])
+                rollback()
+            }
+
+            assertEquals("outer", token.label)
+            assertEquals("outer", Tokens.selectAll().single()[Tokens.label])
+        }
+    }
+
+    @Test
+    fun testFailedFlushBeforeNestedConnectionRequiresRollback() {
+        checkFailedEnclosingFlush { connection() }
+    }
+
+    @Test
+    fun testFailedFlushBeforeNestedQueryRequiresRollback() {
+        checkFailedEnclosingFlush { Tokens.selectAll().toList() }
+    }
+
+    private fun checkFailedEnclosingFlush(action: suspend R2dbcTransaction.() -> Unit) {
+        withTables(Tokens, configure = { useNestedTransactions = true }) {
+            Token.new { label = "outer" }
+            suspendTransaction {
+                val duplicateId = Uuid.random()
+                Token.new(duplicateId) { label = "first" }
+                Token.new(duplicateId) { label = "duplicate" }
+                Token.new { label = "pending" }
+
+                val failure = assertFailsWith<ExposedR2dbcException> { suspendTransaction(statement = action) }
+                val rejected = assertFailsWith<IllegalStateException> { commit() }
+                assertContains(rejected.message.orEmpty(), "Roll back")
+                assertTrue(generateSequence(rejected.cause) { it.cause }.any { it === failure })
+                rollback()
+            }
+
+            commit()
+            assertEquals("outer", Tokens.selectAll().single()[Tokens.label])
+        }
+    }
+
+    @Test
+    fun testFailedFlushDuringCommitSubscriberRequiresRollback() {
+        checkFailedFlushDuringCommit(fromSubscriber = true)
+    }
+
+    @Test
+    fun testFailedFlushDuringCommitInterceptorRequiresRollback() {
+        checkFailedFlushDuringCommit(fromSubscriber = false)
+    }
+
+    private fun checkFailedFlushDuringCommit(fromSubscriber: Boolean) {
+        withTables(Tokens, configure = { useNestedTransactions = true }) {
+            // SchemaUtils.create() commits the DDL, which switches H2 back to auto-commit.
+            connection().setAutoCommit(false)
+            val token = Token.newSuspend { label = "original" }
+            token.label = "updated"
+            var failure: ExposedR2dbcException? = null
+
+            suspend fun failNestedFlush() {
+                val duplicateId = Uuid.random()
+                Token.new(duplicateId) { label = "first" }
+                Token.new(duplicateId) { label = "duplicate" }
+                Token.new { label = "pending" }
+                failure = assertFailsWith<ExposedR2dbcException> { suspendTransaction { connection() } }
+            }
+
+            val interceptor = object : SuspendStatementInterceptor {
+                override suspend fun beforeCommit(transaction: R2dbcTransaction) = failNestedFlush()
+            }
+            val hook = if (fromSubscriber) {
+                EntityHook.subscribe { change ->
+                    if (change.entityId == token.id && change.changeType == EntityChangeType.Updated) failNestedFlush()
+                }
+            } else {
+                registerInterceptor(interceptor)
+                null
+            }
+            try {
+                val rejected = assertFailsWith<IllegalStateException> { commit() }
+                val caught = assertNotNull(failure)
+                assertTrue(generateSequence(rejected.cause) { it.cause }.any { it === caught })
+            } finally {
+                if (hook != null) EntityHook.unsubscribe(hook) else unregisterInterceptor(interceptor)
+            }
+
+            rollback()
+            Token.new { label = "recovered" }
+            commit()
+            assertEquals("recovered", Tokens.selectAll().single()[Tokens.label])
+        }
+    }
+
+    @Test
+    fun testNestedRollbackKeepsInsertQueuedByCreatedHook() {
+        checkNestedRollbackWithHook(EntityChangeType.Created)
+    }
+
+    @Test
+    fun testNestedRollbackKeepsInsertQueuedByUpdatedHook() {
+        checkNestedRollbackWithHook(EntityChangeType.Updated)
+    }
+
+    private fun checkNestedRollbackWithHook(type: EntityChangeType) {
+        withTables(Tokens, configure = { useNestedTransactions = true }) {
+            val owner = transactionId
+            if (type == EntityChangeType.Created) {
+                Token.new { label = "outer" }
+            } else {
+                Token.newSuspend { label = "original" }.label = "outer"
+            }
+
+            var queued = false
+            val hook = EntityHook.subscribe { change ->
+                if (!queued && change.transactionId == owner && change.changeType == type) {
+                    queued = true
+                    Token.new { label = "subscriber" }
+                }
+            }
+            try {
+                suspendTransaction {
+                    connection()
+                    assertEquals(2, Tokens.selectAll().toList().size)
+                    rollback()
+                }
+                commit()
+                assertEquals(listOf("outer", "subscriber"), Tokens.selectAll().orderBy(Tokens.label).toList().map { it[Tokens.label] })
+            } finally {
+                EntityHook.unsubscribe(hook)
+            }
+        }
+    }
+
+    @Test
+    fun testSavepointRejectsRepeatedHookWrites() {
+        withTables(Tokens, configure = { useNestedTransactions = true }) {
+            val owner = transactionId
+            var calls = 0
+            val hook = EntityHook.subscribe { change ->
+                if (change.transactionId == owner && change.changeType == EntityChangeType.Created && calls < 3) {
+                    calls++
+                    Token.new { label = "queued" }
+                }
+            }
+            try {
+                Token.new { label = "outer" }
+                val failure = assertFailsWith<IllegalStateException> { suspendTransaction { connection() } }
+                assertContains(failure.message.orEmpty(), "savepoint")
+                assertEquals(2, calls)
+                assertFailsWith<IllegalStateException> { commit() }
+                rollback()
+            } finally {
+                EntityHook.unsubscribe(hook)
+            }
+        }
+    }
+
+    @Test
+    fun testSavepointCannotInterruptAFlush() {
+        withTables(Tokens, configure = { useNestedTransactions = true }) {
+            val token = Token.new { label = "outer" }
+            val hook = EntityHook.subscribe { change ->
+                if (change.entityId == token.id && change.changeType == EntityChangeType.Created) {
+                    suspendTransaction { connection() }
+                }
+            }
+            try {
+                val failure = assertFailsWith<IllegalStateException> { suspendTransaction { connection() } }
+                assertContains(failure.message.orEmpty(), "savepoint")
+                rollback()
+            } finally {
+                EntityHook.unsubscribe(hook)
+            }
+        }
+    }
+
+    @Test
+    fun testExplicitNestedFlushInsertsBeforeUpdating() {
+        withTables(Authors, configure = { useNestedTransactions = true }) {
+            val author = Author.new { name = "outer" }
+
+            suspendTransaction {
+                author.name = "inner"
+                author.flush()
+                assertNotNull(author.id._value)
+                assertEquals("inner", Authors.selectAll().single()[Authors.name])
+            }
         }
     }
 

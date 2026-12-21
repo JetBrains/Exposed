@@ -47,6 +47,8 @@ class EntityCache(private val transaction: R2dbcTransaction) {
     @Volatile
     private var flushingEntities = false
 
+    private var preparingSavepoint = false
+
     internal val inserts = ConcurrentHashMap<IdTable<*>, MutableSet<Entity<*>>>()
 
     internal val updates = ConcurrentHashMap<IdTable<*>, MutableSet<Entity<*>>>()
@@ -342,9 +344,27 @@ class EntityCache(private val transaction: R2dbcTransaction) {
         }
     }
 
+    private val hasPendingWrites: Boolean
+        get() = inserts.isNotEmpty() || updates.isNotEmpty() || pendingInnerTableLinkUpdates.isNotEmpty()
+
+    /** Flush the enclosing writes and one follow-up batch queued by their subscribers. */
+    internal suspend fun flushBeforeSavepoint() {
+        check(!flushingEntities && !preparingSavepoint) { "Cannot open a savepoint during a DAO flush." }
+        preparingSavepoint = true
+        try {
+            repeat(2) {
+                flush()
+                transaction.alertSubscribers()
+            }
+            check(!hasPendingWrites) { "Cannot open a savepoint while entity hooks keep queuing writes." }
+        } finally {
+            preparingSavepoint = false
+        }
+    }
+
     /** Sends all pending inserts and updates for all [Entity] instances in this [EntityCache] to the database. */
     suspend fun flush() {
-        if (inserts.isEmpty() && updates.isEmpty() && pendingInnerTableLinkUpdates.isEmpty()) return
+        if (!hasPendingWrites) return
         val toFlush = when {
             inserts.isNotEmpty() && updates.isNotEmpty() -> inserts.keys + updates.keys
             inserts.isNotEmpty() -> inserts.keys

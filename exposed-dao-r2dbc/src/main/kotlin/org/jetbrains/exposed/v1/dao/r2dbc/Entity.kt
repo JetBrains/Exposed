@@ -40,6 +40,11 @@ import kotlin.reflect.KProperty
  * current transaction's [EntityCache] and reaches the database on the next flush. The operations that do use
  * the connection — [flush], [refresh], [delete], and the relationship accessors — are suspending.
  *
+ * With nested transactions, pending changes in an enclosing scope are flushed before a nested transaction
+ * opens its savepoint. A nested assignment to a newly created entity is a separate update, so rolling
+ * back the nested transaction preserves the original insert. If flushing the enclosing scope fails,
+ * that scope must be rolled back even if the caller catches the failure.
+ *
  * @param id The unique stored identity value for the mapped record.
  */
 @ExperimentalR2dbcDaoApi
@@ -148,7 +153,8 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
     @Suppress("UNCHECKED_CAST")
     operator fun <T> Column<T>.setValue(entity: Entity<ID>, desc: KProperty<*>, value: T) {
         klass.invalidateEntityInCache(entity)
-        val entityCache = TransactionManager.current().entityCache
+        val transaction = TransactionManager.current()
+        val entityCache = transaction.entityCache
         val column = this as Column<Any?>
 
         val alreadyDirty = entityCache.isDirty(entity, column)
@@ -163,11 +169,11 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
             val valueTypeMismatch = value is EntityID<*> && value.table is CompositeIdTable && this.columnType !is EntityIDColumnType<*>
             entityCache.stageWrite(entity, column, if (valueTypeMismatch) (value as EntityID<*>)._value else value)
 
-            if (entity.id._value != null) {
-                val entityTable = this.table as? IdTable<Any> ?: klass.table as IdTable<Any>
-                if (entityCache.data[entityTable].orEmpty().contains(entity.id._value)) {
-                    entityCache.scheduleUpdate(klass, entity)
-                }
+            // An enclosing insert will only send its own values. This scope owns the update.
+            val entityTable = this.table as? IdTable<*> ?: klass.table
+            val stored = entity.id._value?.let { entityCache.data[entityTable]?.containsKey(it) } == true
+            if (stored || transaction.outerTransaction?.entityCache?.isScheduledForInsert(entity) == true) {
+                entityCache.scheduleUpdate(klass, entity)
             }
         }
     }
@@ -273,6 +279,10 @@ open class Entity<ID : Any>(val id: EntityID<ID>) {
 
         val pending = entityCache.dirtyValues(this).toMap()
         if (pending.isEmpty()) return false
+
+        // A batch reads its ids before obtaining a connection. Open the savepoint first so the
+        // enclosing transaction flushes its insert and the generated id is available.
+        if (batch != null && id._value == null) transaction.connection()
 
         entityCache.markFlushed(this)
 
