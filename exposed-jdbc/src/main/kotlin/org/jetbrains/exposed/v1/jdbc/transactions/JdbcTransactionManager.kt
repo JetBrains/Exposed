@@ -8,7 +8,6 @@ import org.jetbrains.exposed.v1.core.transactions.TransactionManagerApi
 import org.jetbrains.exposed.v1.core.transactions.TransactionsHolderProvider
 import org.jetbrains.exposed.v1.core.transactions.suspend.TransactionContextElement
 import org.jetbrains.exposed.v1.core.transactions.suspend.TransactionContextHolder
-import org.jetbrains.exposed.v1.core.transactions.suspend.TransactionContextHolderImpl
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import kotlin.coroutines.CoroutineContext
@@ -49,7 +48,7 @@ internal val JdbcTransactionManager.contextKey: CoroutineContext.Key<Transaction
  * Creates a coroutine context for the given transaction.
  *
  * @param transaction The transaction for which to create the coroutine context.
- * @return A [CoroutineContext] containing the transaction holder and context element.
+ * @return A [CoroutineContext] containing the transaction's context element.
  * @throws IllegalStateException if the transaction's manager doesn't match this manager.
  */
 internal fun JdbcTransactionManager.createTransactionContext(transaction: Transaction): CoroutineContext {
@@ -60,7 +59,7 @@ internal fun JdbcTransactionManager.createTransactionContext(transaction: Transa
         )
     }
     @OptIn(InternalApi::class)
-    return TransactionContextHolderImpl(transaction, contextKey) + TransactionContextElement(transaction)
+    return TransactionContextElement(transaction, contextKey)
 }
 
 /**

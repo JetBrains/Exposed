@@ -19,17 +19,19 @@ import kotlin.coroutines.CoroutineContext
  */
 @InternalApi
 class TransactionContextElement(
-    private val transaction: Transaction
-) : ThreadContextElement<Transaction?>, AbstractCoroutineContextElement(TransactionContextElement) {
-
-    companion object Key : CoroutineContext.Key<TransactionContextElement>
+    override val transaction: Transaction,
+    key: CoroutineContext.Key<TransactionContextHolder>
+) : ThreadContextElement<Transaction?>,
+    TransactionContextHolder,
+    AbstractCoroutineContextElement(key) {
 
     /**
      * Updates the thread context when the coroutine is resumed on a thread.
-     * Pushes the transaction onto the current transactions data holder and returns the previous transaction.
+     * Pushes the transaction onto the current transactions data holder and returns it,
+     * or returns null when the transaction is already on top of the stack.
      *
      * @param context The coroutine context.
-     * @return The previous transaction that was on top of the stack, or null if none existed.
+     * @return The transaction stored onto the stack, or null if it was already on top.
      */
     override fun updateThreadContext(context: CoroutineContext): Transaction? {
         val previousTransaction = TransactionsHolderProvider.holder.getTransactionOrNull()

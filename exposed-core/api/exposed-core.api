@@ -3958,16 +3958,13 @@ public final class org/jetbrains/exposed/v1/core/transactions/TransactionsKt {
 	public static final fun withThreadLocalTransaction (Lorg/jetbrains/exposed/v1/core/Transaction;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 }
 
-public final class org/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextElement : kotlin/coroutines/AbstractCoroutineContextElement, kotlinx/coroutines/ThreadContextElement {
-	public static final field Key Lorg/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextElement$Key;
-	public fun <init> (Lorg/jetbrains/exposed/v1/core/Transaction;)V
+public final class org/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextElement : kotlin/coroutines/AbstractCoroutineContextElement, kotlinx/coroutines/ThreadContextElement, org/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolder {
+	public fun <init> (Lorg/jetbrains/exposed/v1/core/Transaction;Lkotlin/coroutines/CoroutineContext$Key;)V
+	public fun getTransaction ()Lorg/jetbrains/exposed/v1/core/Transaction;
 	public synthetic fun restoreThreadContext (Lkotlin/coroutines/CoroutineContext;Ljava/lang/Object;)V
 	public fun restoreThreadContext (Lkotlin/coroutines/CoroutineContext;Lorg/jetbrains/exposed/v1/core/Transaction;)V
 	public synthetic fun updateThreadContext (Lkotlin/coroutines/CoroutineContext;)Ljava/lang/Object;
 	public fun updateThreadContext (Lkotlin/coroutines/CoroutineContext;)Lorg/jetbrains/exposed/v1/core/Transaction;
-}
-
-public final class org/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextElement$Key : kotlin/coroutines/CoroutineContext$Key {
 }
 
 public abstract interface class org/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolder : kotlin/coroutines/CoroutineContext$Element {
@@ -3979,23 +3976,6 @@ public final class org/jetbrains/exposed/v1/core/transactions/suspend/Transactio
 	public static fun get (Lorg/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolder;Lkotlin/coroutines/CoroutineContext$Key;)Lkotlin/coroutines/CoroutineContext$Element;
 	public static fun minusKey (Lorg/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolder;Lkotlin/coroutines/CoroutineContext$Key;)Lkotlin/coroutines/CoroutineContext;
 	public static fun plus (Lorg/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolder;Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
-}
-
-public final class org/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolderImpl : org/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolder {
-	public fun <init> (Lorg/jetbrains/exposed/v1/core/Transaction;Lkotlin/coroutines/CoroutineContext$Key;)V
-	public final fun component1 ()Lorg/jetbrains/exposed/v1/core/Transaction;
-	public final fun component2 ()Lkotlin/coroutines/CoroutineContext$Key;
-	public final fun copy (Lorg/jetbrains/exposed/v1/core/Transaction;Lkotlin/coroutines/CoroutineContext$Key;)Lorg/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolderImpl;
-	public static synthetic fun copy$default (Lorg/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolderImpl;Lorg/jetbrains/exposed/v1/core/Transaction;Lkotlin/coroutines/CoroutineContext$Key;ILjava/lang/Object;)Lorg/jetbrains/exposed/v1/core/transactions/suspend/TransactionContextHolderImpl;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun fold (Ljava/lang/Object;Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;
-	public fun get (Lkotlin/coroutines/CoroutineContext$Key;)Lkotlin/coroutines/CoroutineContext$Element;
-	public fun getKey ()Lkotlin/coroutines/CoroutineContext$Key;
-	public fun getTransaction ()Lorg/jetbrains/exposed/v1/core/Transaction;
-	public fun hashCode ()I
-	public fun minusKey (Lkotlin/coroutines/CoroutineContext$Key;)Lkotlin/coroutines/CoroutineContext;
-	public fun plus (Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
-	public fun toString ()Ljava/lang/String;
 }
 
 public final class org/jetbrains/exposed/v1/core/utils/CachableMapWithDefault : org/jetbrains/exposed/v1/core/utils/CacheWithDefault {
