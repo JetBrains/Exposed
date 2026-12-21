@@ -494,6 +494,10 @@ abstract class SchemaUtilityApi {
                             is PostgreSQLDialect -> "'${value.name}'::character varying"
                             else -> value.name
                         }
+                        // Like strings, the database metadata reports the stored value without literal quotes,
+                        // but PostgreSQL appends a cast to the custom SQL type, which can't be reliably predicted here.
+                        is CustomEnumerationColumnType<*> if this !is PostgreSQLDialect ->
+                            (exp.columnType as IColumnType<Any>).notNullValueToDB(value).toString()
                         else -> dataTypeProvider.processForDefaultValue(exp)
                     }
                     is BigDecimal -> when (this) {
@@ -603,7 +607,8 @@ abstract class SchemaUtilityApi {
         // ColumnMetadata.scale can only be non-null if ColumnMetadata.size is non-null
         if (columnMeta.size == null) return false
         val dialect = currentDialect
-        return when (columnType) {
+        // A transformed column is stored in the database using its original (wrapped) column type
+        return when (val columnType = (columnType as? ColumnWithTransform<*, *>)?.originalColumnType ?: columnType) {
             is DecimalColumnType -> {
                 // SQLite-JDBC driver returns COLUMN_SIZE that is sum of precision and scale
                 val adjustedColumnSize = if (dialect is SQLiteDialect && columnMeta.scale != null) {
