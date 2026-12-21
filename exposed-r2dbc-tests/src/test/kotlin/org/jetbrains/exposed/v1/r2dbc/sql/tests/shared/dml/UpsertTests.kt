@@ -19,6 +19,7 @@ import org.jetbrains.exposed.v1.core.minus
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.core.statements.BatchUpsertStatement
+import org.jetbrains.exposed.v1.core.statements.buildStatement
 import org.jetbrains.exposed.v1.core.statements.UpdateStatement
 import org.jetbrains.exposed.v1.core.statements.UpsertBuilder
 import org.jetbrains.exposed.v1.core.statements.insertValue
@@ -30,6 +31,7 @@ import org.jetbrains.exposed.v1.r2dbc.batchUpsert
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.insertAndGetId
 import org.jetbrains.exposed.v1.r2dbc.select
+import org.jetbrains.exposed.v1.r2dbc.statements.toExecutable
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.tests.R2dbcDatabaseTestsBase
 import org.jetbrains.exposed.v1.r2dbc.tests.TestDB
@@ -419,6 +421,42 @@ class UpsertTests : R2dbcDatabaseTestsBase() {
             val updatedWord = tester.selectAll().where { tester.word like "% || %" }.single()
             assertEquals("Word A || 3", updatedWord[tester.word])
             assertEquals(4, updatedWord[tester.count])
+        }
+    }
+
+    /* EXPOSED-1123 MERGE-based upsert rendered onUpdate expressions inline instead of binding their parameters */
+    @Test
+    fun testUpsertBindsOnUpdateExpressionParameter() {
+        val tester = object : Table("tester") {
+            val id = integer("id").uniqueIndex()
+            val word = varchar("name", 64)
+            val count = integer("count").default(1)
+        }
+
+        withTables(tester) {
+            tester.insert {
+                it[id] = 1
+                it[word] = "Word A"
+            }
+
+            val statement = buildStatement {
+                tester.upsert(tester.id, onUpdate = { it[tester.word] = stringParam("Word B") }) {
+                    it[id] = 1
+                    it[word] = "Word A"
+                    it[count] = 9
+                }
+            }
+
+            val sql = statement.prepareSQL(this, prepared = true)
+            val boundValues = statement.arguments().single().map { it.second }
+            assertEqualLists(boundValues, listOf(1, "Word A", 9, "Word B"))
+            assertEquals(boundValues.size, sql.count { it == '?' })
+
+            statement.toExecutable().execute(this)
+
+            val updatedRow = tester.selectAll().single()
+            assertEquals("Word B", updatedRow[tester.word])
+            assertEquals(9, updatedRow[tester.count])
         }
     }
 

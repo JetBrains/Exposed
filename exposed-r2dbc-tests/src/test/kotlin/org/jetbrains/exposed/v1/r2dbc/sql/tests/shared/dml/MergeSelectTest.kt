@@ -7,12 +7,18 @@ import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.intParam
 import org.jetbrains.exposed.v1.core.plus
+import org.jetbrains.exposed.v1.core.statements.buildStatement
 import org.jetbrains.exposed.v1.core.stringLiteral
 import org.jetbrains.exposed.v1.core.times
+import org.jetbrains.exposed.v1.core.vendors.OracleDialect
 import org.jetbrains.exposed.v1.r2dbc.mergeFrom
 import org.jetbrains.exposed.v1.r2dbc.selectAll
+import org.jetbrains.exposed.v1.r2dbc.statements.toExecutable
 import org.jetbrains.exposed.v1.r2dbc.tests.TestDB
+import org.jetbrains.exposed.v1.r2dbc.tests.currentDialectTest
+import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEquals
 import org.junit.jupiter.api.Test
 import kotlin.test.assertNotNull
@@ -166,6 +172,41 @@ class MergeSelectTest : MergeBaseTest() {
             assertNotNull(dest.getByKeyOrNull("in-source-and-dest-2"))
             assertNull(dest.getByKeyOrNull("in-source-and-dest-3"))
             assertNull(dest.getByKeyOrNull("in-source-and-dest-4"))
+        }
+    }
+
+    /* EXPOSED-1123 MERGE ON and AND conditions and clause value expressions were rendered inline instead of being bound */
+    @Test
+    fun testMergeSelectBindsParametersInOnAndClauseConditions() {
+        withMergeTestTablesAndDefaultData { dest, source ->
+            val filteredSourceQuery = Source.selectAll().where { Source.value greater intParam(2) }.alias("sub")
+
+            val statement = buildStatement {
+                dest.mergeFrom(
+                    filteredSourceQuery,
+                    on = { (Dest.key eq filteredSourceQuery[Source.key]) and (filteredSourceQuery[Source.value] greater intParam(3)) }
+                ) {
+                    whenMatchedUpdate(and = (dest.value greater intParam(20))) {
+                        it[dest.value] = filteredSourceQuery[source.value] + intParam(1)
+                    }
+                }
+            }
+
+            val sql = statement.prepareSQL(this, prepared = true)
+            val boundValues = statement.arguments().singleOrNull()?.map { it.second }.orEmpty()
+            // Oracle places AND conditions after the clause values, all other dialects before them
+            val expectedValues = if (currentDialectTest is OracleDialect) {
+                listOf(2, 3, 1, 20)
+            } else {
+                listOf(2, 3, 20, 1)
+            }
+            assertEqualLists(boundValues, expectedValues)
+            assertEquals(boundValues.size, sql.count { it == '?' })
+
+            statement.toExecutable().execute(this)
+
+            assertEquals(5, dest.getByKey("in-source-and-dest-4")[dest.value])
+            assertEquals(10, dest.getByKey("in-source-and-dest-1")[dest.value])
         }
     }
 
