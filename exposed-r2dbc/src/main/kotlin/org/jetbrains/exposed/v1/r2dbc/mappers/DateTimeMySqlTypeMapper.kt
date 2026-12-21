@@ -4,11 +4,13 @@ import io.r2dbc.spi.Row
 import io.r2dbc.spi.Statement
 import org.jetbrains.exposed.v1.core.IColumnType
 import org.jetbrains.exposed.v1.core.IDateColumnType
+import org.jetbrains.exposed.v1.core.datetime.InstantColumnType
 import org.jetbrains.exposed.v1.core.vendors.DatabaseDialect
 import org.jetbrains.exposed.v1.core.vendors.MariaDBDialect
 import org.jetbrains.exposed.v1.core.vendors.MysqlDialect
 import java.sql.Timestamp
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 class DateTimeMySqlTypeMapper : TypeMapper {
     @Suppress("MagicNumber")
@@ -27,8 +29,15 @@ class DateTimeMySqlTypeMapper : TypeMapper {
         if (columnType !is IDateColumnType) return false
         if (value == null) return false
 
-        // this conversion is required to retain MySQL precision
         if (value is java.sql.Timestamp && dialect is MysqlDialect) {
+            // A timestamp() column holds an instant, so bind it as one: the driver then converts it using its
+            // connection time zone, like JDBC does and like the value is read back in getValue().
+            // The driver truncates to microseconds, so round first, like MySQL does with the string value.
+            if (columnType is InstantColumnType<*> && dialect !is MariaDBDialect) {
+                statement.bind(index - 1, value.toInstant().plusNanos(HALF_MICRO_IN_NANOS).truncatedTo(ChronoUnit.MICROS))
+                return true
+            }
+            // this conversion is required to retain MySQL precision
             statement.bind(index - 1, value.toString())
             return true
         }
@@ -59,5 +68,9 @@ class DateTimeMySqlTypeMapper : TypeMapper {
 
             else -> sharedNoValueContainer()
         }
+    }
+
+    private companion object {
+        private const val HALF_MICRO_IN_NANOS = 500L
     }
 }
