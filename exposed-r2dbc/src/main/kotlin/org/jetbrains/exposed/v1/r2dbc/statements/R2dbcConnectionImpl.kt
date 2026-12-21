@@ -235,20 +235,25 @@ class R2dbcConnectionImpl(
         val acquiredConnection = localConnectionLock.withLock {
             localConnection ?: withContext(NonCancellable) { connection.awaitLast() }.also { cx ->
                 try {
-                    // beginTransaction() starts an explicit transaction with autoCommit mode off
-                    transactionDefinition
-                        ?.let { originalDefinition ->
-                            when (val definition = originalDefinition as? R2dbcTransactionDefinition) {
-                                is R2dbcTransactionDefinition if metadataProvider is OracleMetadata && definition.readOnly != null -> {
-                                    // Oracle does not allow both isolation level + mutability to be set implicitly together;
-                                    // instead it requires a specific order, with transaction isolation always set first.
-                                    cx.beginTransaction(definition.toOracleDefinition()).awaitFirstOrNull()
-                                    cx.executeSQL(metadataProvider.setReadOnlyMode(definition.readOnly))
-                                }
-                                else -> cx.beginTransaction(originalDefinition).awaitFirstOrNull()
+                    // beginTransaction() starts an explicit transaction with autoCommit mode off.
+                    // Exactly one begin must be issued: awaiting a Publisher<Void> yields null, so an elvis fallback
+                    // after the definition branch would also send a plain BEGIN, which some drivers (e.g. MariaDB)
+                    // forward when their response queue is not yet drained, implicitly committing the transaction
+                    // just started and opening a new one without the requested isolation level.
+                    val originalDefinition = transactionDefinition
+                    if (originalDefinition == null) {
+                        cx.beginTransaction().awaitFirstOrNull()
+                    } else {
+                        when (val definition = originalDefinition as? R2dbcTransactionDefinition) {
+                            is R2dbcTransactionDefinition if metadataProvider is OracleMetadata && definition.readOnly != null -> {
+                                // Oracle does not allow both isolation level + mutability to be set implicitly together;
+                                // instead it requires a specific order, with transaction isolation always set first.
+                                cx.beginTransaction(definition.toOracleDefinition()).awaitFirstOrNull()
+                                cx.executeSQL(metadataProvider.setReadOnlyMode(definition.readOnly))
                             }
+                            else -> cx.beginTransaction(originalDefinition).awaitFirstOrNull()
                         }
-                        ?: cx.beginTransaction().awaitFirstOrNull()
+                    }
 
                     localConnection = cx
                     transactionDefinition = null
