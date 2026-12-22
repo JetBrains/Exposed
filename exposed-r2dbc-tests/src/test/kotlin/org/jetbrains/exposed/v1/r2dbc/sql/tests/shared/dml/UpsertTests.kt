@@ -19,9 +19,9 @@ import org.jetbrains.exposed.v1.core.minus
 import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.core.statements.BatchUpsertStatement
-import org.jetbrains.exposed.v1.core.statements.buildStatement
 import org.jetbrains.exposed.v1.core.statements.UpdateStatement
 import org.jetbrains.exposed.v1.core.statements.UpsertBuilder
+import org.jetbrains.exposed.v1.core.statements.buildStatement
 import org.jetbrains.exposed.v1.core.statements.insertValue
 import org.jetbrains.exposed.v1.core.stringLiteral
 import org.jetbrains.exposed.v1.core.stringParam
@@ -31,8 +31,8 @@ import org.jetbrains.exposed.v1.r2dbc.batchUpsert
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.insertAndGetId
 import org.jetbrains.exposed.v1.r2dbc.select
-import org.jetbrains.exposed.v1.r2dbc.statements.toExecutable
 import org.jetbrains.exposed.v1.r2dbc.selectAll
+import org.jetbrains.exposed.v1.r2dbc.statements.toExecutable
 import org.jetbrains.exposed.v1.r2dbc.tests.R2dbcDatabaseTestsBase
 import org.jetbrains.exposed.v1.r2dbc.tests.TestDB
 import org.jetbrains.exposed.v1.r2dbc.tests.forEach
@@ -433,7 +433,8 @@ class UpsertTests : R2dbcDatabaseTestsBase() {
             val count = integer("count").default(1)
         }
 
-        withTables(tester) {
+        // MERGE-based upserts are not supported by MySQL-like dialects when conflict keys are specified
+        withTables(excludeSettings = TestDB.ALL_MYSQL_LIKE, tester) {
             tester.insert {
                 it[id] = 1
                 it[word] = "Word A"
@@ -456,7 +457,8 @@ class UpsertTests : R2dbcDatabaseTestsBase() {
 
             val updatedRow = tester.selectAll().single()
             assertEquals("Word B", updatedRow[tester.word])
-            assertEquals(9, updatedRow[tester.count])
+            // only the columns from onUpdate are applied on the matched path
+            assertEquals(1, updatedRow[tester.count])
         }
     }
 

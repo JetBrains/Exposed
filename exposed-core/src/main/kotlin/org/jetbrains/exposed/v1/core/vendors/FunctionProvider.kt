@@ -546,8 +546,15 @@ abstract class FunctionProvider {
     ): String {
         validateMergeStatement(transaction, clauses)
 
-        val onCondition = (
-            on?.toString() ?: run {
+        return with(QueryBuilder(true)) {
+            +"MERGE INTO ${transaction.identity(dest)} "
+            +"USING ${transaction.identity(source)} "
+            +"ON "
+            val isOracleDialect = currentDialect is OracleDialect
+            if (isOracleDialect) +"("
+            if (on != null) {
+                +on
+            } else {
                 val targetKey = dest.primaryKey?.columns?.singleOrNull()
                 val sourceKey = source.primaryKey?.columns?.singleOrNull()
 
@@ -555,14 +562,9 @@ abstract class FunctionProvider {
                     transaction.throwUnsupportedException("MERGE requires an ON condition to be specified.")
                 }
 
-                "${transaction.fullIdentity(targetKey)}=${transaction.fullIdentity(sourceKey)}"
+                +"${transaction.fullIdentity(targetKey)}=${transaction.fullIdentity(sourceKey)}"
             }
-            ).let { if (currentDialect is OracleDialect) "($it)" else it }
-
-        return with(QueryBuilder(true)) {
-            +"MERGE INTO ${transaction.identity(dest)} "
-            +"USING ${transaction.identity(source)} "
-            +"ON $onCondition "
+            if (isOracleDialect) +") " else +" "
             addClausesToMergeStatement(transaction, dest, clauses)
             toString()
         }
@@ -590,12 +592,14 @@ abstract class FunctionProvider {
 
         val using = source.query.prepareSQL(transaction, prepared)
 
-        val onRaw = if (currentDialect is OracleDialect) "($on)" else "$on"
-
         return with(QueryBuilder(true)) {
             +"MERGE INTO ${transaction.identity(dest)} "
             +"USING ( $using ) ${if (currentDialect is OracleDialect) "" else "as"} ${source.alias} "
-            +"ON $onRaw "
+            +"ON "
+            val isOracleDialect = currentDialect is OracleDialect
+            if (isOracleDialect) +"("
+            +on
+            if (isOracleDialect) +") " else +" "
             addClausesToMergeStatement(transaction, dest, clauses)
             toString()
         }
@@ -788,7 +792,13 @@ abstract class FunctionProvider {
                     append("T.${transaction.identity(columnToUpdate)}=")
                     when (updateExpression) {
                         !is Expression<*> -> registerArgument(columnToUpdate.columnType, updateExpression)
-                        else -> append(updateExpression.toString().replace("$tableIdentifier.", "T."))
+                        else -> {
+                            // The expression is rendered into a prepared builder first so that its values are bound
+                            // as parameter markers; the table identifier rewrite must never touch rendered values.
+                            val expressionBuilder = QueryBuilder(true)
+                            updateExpression.toQueryBuilder(expressionBuilder)
+                            append(expressionBuilder.toString().replace("$tableIdentifier.", "T."))
+                        }
                     }
                 }
             }
@@ -946,6 +956,13 @@ abstract class FunctionProvider {
     }
 }
 
+private fun QueryBuilder.appendMergeClauseCondition(keyword: String, condition: Op<Boolean>) {
+    append(keyword)
+    append(" (")
+    append(condition)
+    append(") ")
+}
+
 @Suppress("NestedBlockDepth", "CyclomaticComplexMethod")
 private fun QueryBuilder.addClausesToMergeStatement(transaction: Transaction, table: Table, clauses: List<MergeStatement.Clause>) {
     fun QueryBuilder.appendValueAlias(column: Column<*>, value: Any?) {
@@ -955,10 +972,7 @@ private fun QueryBuilder.addClausesToMergeStatement(transaction: Transaction, ta
                 append(aliasExpression)
             }
 
-            is Expression<*> -> {
-                val aliasExpression = value.toString()
-                append(aliasExpression)
-            }
+            is Expression<*> -> append(value)
 
             else -> registerArgument(column.columnType, value)
         }
@@ -978,7 +992,7 @@ private fun QueryBuilder.addClausesToMergeStatement(transaction: Transaction, ta
                 val allArguments = clause.arguments + extraArg
                 +whenMatchedOrNotPrefix
                 if (currentDialect !is OracleDialect) {
-                    clause.and?.let { append("AND ($it) ") }
+                    clause.and?.let { appendMergeClauseCondition("AND", it) }
                 }
                 +"THEN INSERT "
                 if (allArguments.isNotEmpty() || !defaultValuesStatementSupported) {
@@ -1000,14 +1014,14 @@ private fun QueryBuilder.addClausesToMergeStatement(transaction: Transaction, ta
                     +"DEFAULT VALUES"
                 }
                 if (currentDialect is OracleDialect) {
-                    clause.and?.let { append("WHERE ($it) ") }
+                    clause.and?.let { appendMergeClauseCondition("WHERE", it) }
                 }
             }
 
             MergeStatement.ClauseAction.UPDATE -> {
                 +whenMatchedOrNotPrefix
                 if (currentDialect !is OracleDialect) {
-                    clause.and?.let { append("AND ($it) ") }
+                    clause.and?.let { appendMergeClauseCondition("AND", it) }
                 }
                 +"THEN UPDATE SET "
                 clause.arguments.appendTo(postfix = " ") { (column, expression) ->
@@ -1015,22 +1029,23 @@ private fun QueryBuilder.addClausesToMergeStatement(transaction: Transaction, ta
                     appendValueAlias(column, expression)
                 }
                 if (currentDialect is OracleDialect) {
-                    clause.and?.let { append("WHERE ($it) ") }
+                    clause.and?.let { appendMergeClauseCondition("WHERE", it) }
                 }
                 clause.deleteWhere?.let {
-                    append("DELETE WHERE $it")
+                    append("DELETE WHERE ")
+                    append(it)
                 }
             }
 
             MergeStatement.ClauseAction.DELETE -> {
                 +whenMatchedOrNotPrefix
-                clause.and?.let { append("AND ($it) ") }
+                clause.and?.let { appendMergeClauseCondition("AND", it) }
                 +"THEN DELETE "
             }
 
             MergeStatement.ClauseAction.DO_NOTHING -> {
                 +whenMatchedOrNotPrefix
-                clause.and?.let { append("AND ($it) ") }
+                clause.and?.let { appendMergeClauseCondition("AND", it) }
                 +"THEN DO NOTHING "
             }
         }

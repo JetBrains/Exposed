@@ -110,17 +110,8 @@ internal fun UpsertBuilder.getAdditionalArgs(
     updateValues: Map<Column<*>, Any?>,
     where: Op<Boolean>?
 ): List<Pair<IColumnType<*>, Any?>> {
-    val noAliasExpressionRequired = when (val dialect = currentDialect) {
-        is SQLServerDialect, is OracleDialect -> false
-        is H2Dialect -> dialect.h2Mode in listOf(H2Dialect.H2CompatibilityMode.MySQL, H2Dialect.H2CompatibilityMode.MariaDB)
-        else -> true
-    }
     return QueryBuilder(true).apply {
-        updateValues.forEach { (column, value) ->
-            if (noAliasExpressionRequired || value is QueryParameter<*> || value !is Expression<*>) {
-                registerArgument(column, value)
-            }
-        }
+        updateValues.forEach { (column, value) -> registerArgument(column, value) }
         where?.toQueryBuilder(this)
     }.args
 }

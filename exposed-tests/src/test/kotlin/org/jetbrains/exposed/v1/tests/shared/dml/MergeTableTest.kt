@@ -1,5 +1,6 @@
 package org.jetbrains.exposed.v1.tests.shared.dml
 
+import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.alias
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
@@ -27,6 +28,9 @@ import org.jetbrains.exposed.v1.tests.shared.expectException
 import org.junit.jupiter.api.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+
+/** A wrapper used to test columns created with [org.jetbrains.exposed.v1.core.Table.transform]. */
+private data class WrappedKey(val value: String)
 
 class MergeTableTest : MergeBaseTest() {
 
@@ -290,6 +294,66 @@ class MergeTableTest : MergeBaseTest() {
             assertNotNull(dest.getByKeyOrNull("in-source-and-dest-2"))
             assertNull(dest.getByKeyOrNull("in-source-and-dest-3"))
             assertNull(dest.getByKeyOrNull("in-source-and-dest-4"))
+        }
+    }
+
+    /* EXPOSED-1123 values of transformed columns in MERGE conditions were rendered inline without quoting, see EXPOSED-1194 */
+    @Test
+    fun testMergeBindsTransformedColumnValueInOnCondition() {
+        val transformedDest = object : Table("merge_transformed_dest") {
+            val key = varchar("merge_test_key", 128).transform(wrap = ::WrappedKey, unwrap = WrappedKey::value)
+            val value = integer("merge_test_value")
+
+            override val primaryKey = PrimaryKey(key)
+        }
+        val transformedSource = object : Table("merge_transformed_source") {
+            val key = varchar("merge_test_key", 128)
+
+            override val primaryKey = PrimaryKey(key)
+        }
+
+        withTables(excludeSettings = defaultExcludeSettings, transformedDest, transformedSource) {
+            val safeKey = WrappedKey("safe")
+            val maliciousKey = WrappedKey("x' OR '1'='1'")
+            transformedDest.insert {
+                it[key] = safeKey
+                it[value] = 10
+            }
+            transformedDest.insert {
+                it[key] = maliciousKey
+                it[value] = 20
+            }
+            transformedSource.insert {
+                it[transformedSource.key] = maliciousKey.value
+            }
+
+            val statement = buildStatement {
+                transformedDest.mergeFrom(
+                    transformedSource,
+                    on = { transformedDest.key eq maliciousKey }
+                ) {
+                    whenMatchedUpdate {
+                        it[transformedDest.value] = 30
+                    }
+                }
+            }
+
+            val sql = statement.prepareSQL(this, prepared = true)
+            val boundValues = statement.arguments().singleOrNull()?.map { it.second }.orEmpty()
+            assertEqualLists(boundValues, listOf(maliciousKey, 30))
+            assertEquals(boundValues.size, sql.count { it == '?' })
+
+            statement.toExecutable().execute(this)
+
+            // the injected key must match exactly one row instead of every row
+            assertEquals(
+                10,
+                transformedDest.selectAll().where { transformedDest.key eq safeKey }.single()[transformedDest.value]
+            )
+            assertEquals(
+                30,
+                transformedDest.selectAll().where { transformedDest.key eq maliciousKey }.single()[transformedDest.value]
+            )
         }
     }
 

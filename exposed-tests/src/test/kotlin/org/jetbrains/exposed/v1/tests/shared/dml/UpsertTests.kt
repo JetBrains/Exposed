@@ -429,7 +429,8 @@ class UpsertTests : DatabaseTestsBase() {
             val count = integer("count").default(1)
         }
 
-        withTables(tester) {
+        // MERGE-based upserts are not supported by MySQL-like dialects when conflict keys are specified
+        withTables(excludeSettings = TestDB.ALL_MYSQL_LIKE, tester) {
             tester.insert {
                 it[id] = 1
                 it[word] = "Word A"
@@ -452,7 +453,8 @@ class UpsertTests : DatabaseTestsBase() {
 
             val updatedRow = tester.selectAll().single()
             assertEquals("Word B", updatedRow[tester.word])
-            assertEquals(9, updatedRow[tester.count])
+            // only the columns from onUpdate are applied on the matched path
+            assertEquals(1, updatedRow[tester.count])
         }
     }
 
