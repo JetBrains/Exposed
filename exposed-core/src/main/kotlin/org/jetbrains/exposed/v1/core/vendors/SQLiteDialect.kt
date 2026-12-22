@@ -137,39 +137,39 @@ internal object SQLiteFunctionProvider : FunctionProvider() {
     }
 
     override fun <T> year(expr: Expression<T>, queryBuilder: QueryBuilder): Unit = queryBuilder {
-        append("STRFTIME('%Y',")
+        append("CAST(STRFTIME('%Y',")
         append(expr)
-        append(")")
+        append(") AS INTEGER)")
     }
 
     override fun <T> month(expr: Expression<T>, queryBuilder: QueryBuilder): Unit = queryBuilder {
-        append("STRFTIME('%m',")
+        append("CAST(STRFTIME('%m',")
         append(expr)
-        append(")")
+        append(") AS INTEGER)")
     }
 
     override fun <T> day(expr: Expression<T>, queryBuilder: QueryBuilder): Unit = queryBuilder {
-        append("STRFTIME('%d',")
+        append("CAST(STRFTIME('%d',")
         append(expr)
-        append(")")
+        append(") AS INTEGER)")
     }
 
     override fun <T> hour(expr: Expression<T>, queryBuilder: QueryBuilder): Unit = queryBuilder {
-        append("STRFTIME('%H',")
+        append("CAST(STRFTIME('%H',")
         append(expr)
-        append(")")
+        append(") AS INTEGER)")
     }
 
     override fun <T> minute(expr: Expression<T>, queryBuilder: QueryBuilder): Unit = queryBuilder {
-        append("STRFTIME('%M',")
+        append("CAST(STRFTIME('%M',")
         append(expr)
-        append(")")
+        append(") AS INTEGER)")
     }
 
     override fun <T> second(expr: Expression<T>, queryBuilder: QueryBuilder): Unit = queryBuilder {
-        append("STRFTIME('%S',")
+        append("CAST(STRFTIME('%S',")
         append(expr)
-        append(")")
+        append(") AS INTEGER)")
     }
 
     private const val UNSUPPORTED_AGGREGATE = "SQLite doesn't provide built-in aggregate function"
