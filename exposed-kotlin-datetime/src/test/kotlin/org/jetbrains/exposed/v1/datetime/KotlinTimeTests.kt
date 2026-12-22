@@ -309,6 +309,33 @@ class KotlinTimeTests : DatabaseTestsBase() {
     }
 
     @Test
+    fun testDatePartsComparedWithInt() {
+        val tester = object : IntIdTable("test_table_date_parts") {
+            val created = datetime("created")
+        }
+
+        withTables(tester) {
+            tester.insert {
+                it[created] = LocalDateTime(2023, 5, 4, 13, 7, 9)
+            }
+
+            val datePartsWithValues = listOf(
+                tester.created.year() to 2023,
+                tester.created.month() to 5,
+                tester.created.day() to 4,
+                tester.created.hour() to 13,
+                tester.created.minute() to 7,
+                tester.created.second() to 9
+            )
+            datePartsWithValues.forEach { (datePart, value) ->
+                assertEquals(1, tester.selectAll().where { datePart eq value }.count())
+                assertEquals(1, tester.selectAll().where { datePart less value + 1 }.count())
+                assertEquals(0, tester.selectAll().where { datePart greater value }.count())
+            }
+        }
+    }
+
+    @Test
     fun testLocalDateTimeComparison() {
         val testTableDT = object : IntIdTable("test_table_dt") {
             val created = datetime("created")
