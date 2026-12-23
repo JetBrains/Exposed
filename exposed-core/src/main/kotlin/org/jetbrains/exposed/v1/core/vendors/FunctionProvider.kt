@@ -551,20 +551,21 @@ abstract class FunctionProvider {
             +"USING ${transaction.identity(source)} "
             +"ON "
             val isOracleDialect = currentDialect is OracleDialect
-            if (isOracleDialect) +"("
-            if (on != null) {
-                +on
-            } else {
-                val targetKey = dest.primaryKey?.columns?.singleOrNull()
-                val sourceKey = source.primaryKey?.columns?.singleOrNull()
+            withPrefixAndSuffix(prefix = if (isOracleDialect) "(" else null, suffix = if (isOracleDialect) ")" else null) {
+                if (on != null) {
+                    +on
+                } else {
+                    val targetKey = dest.primaryKey?.columns?.singleOrNull()
+                    val sourceKey = source.primaryKey?.columns?.singleOrNull()
 
-                if (targetKey == null || sourceKey == null) {
-                    transaction.throwUnsupportedException("MERGE requires an ON condition to be specified.")
+                    if (targetKey == null || sourceKey == null) {
+                        transaction.throwUnsupportedException("MERGE requires an ON condition to be specified.")
+                    }
+
+                    +"${transaction.fullIdentity(targetKey)}=${transaction.fullIdentity(sourceKey)}"
                 }
-
-                +"${transaction.fullIdentity(targetKey)}=${transaction.fullIdentity(sourceKey)}"
             }
-            if (isOracleDialect) +") " else +" "
+            +" "
             addClausesToMergeStatement(transaction, dest, clauses)
             toString()
         }
@@ -597,9 +598,10 @@ abstract class FunctionProvider {
             +"USING ( $using ) ${if (currentDialect is OracleDialect) "" else "as"} ${source.alias} "
             +"ON "
             val isOracleDialect = currentDialect is OracleDialect
-            if (isOracleDialect) +"("
-            +on
-            if (isOracleDialect) +") " else +" "
+            withPrefixAndSuffix(prefix = if (isOracleDialect) "(" else null, suffix = if (isOracleDialect) ")" else null) {
+                +on
+            }
+            +" "
             addClausesToMergeStatement(transaction, dest, clauses)
             toString()
         }
@@ -956,12 +958,16 @@ abstract class FunctionProvider {
     }
 }
 
-private fun QueryBuilder.appendMergeClauseCondition(keyword: String, condition: Op<Boolean>) {
-    append(keyword)
-    append(" (")
-    append(condition)
-    append(") ")
+private fun QueryBuilder.withPrefixAndSuffix(prefix: String? = null, suffix: String? = null, block: QueryBuilder.() -> Unit) {
+    prefix?.let { +"$it " }
+    block()
+    suffix?.let { +" $it" }
 }
+
+private fun QueryBuilder.appendMergeClauseCondition(keyword: String, condition: Op<Boolean>) =
+    withPrefixAndSuffix(prefix = "$keyword (", suffix = ") ") {
+        append(condition)
+    }
 
 @Suppress("NestedBlockDepth", "CyclomaticComplexMethod")
 private fun QueryBuilder.addClausesToMergeStatement(transaction: Transaction, table: Table, clauses: List<MergeStatement.Clause>) {
@@ -1032,8 +1038,7 @@ private fun QueryBuilder.addClausesToMergeStatement(transaction: Transaction, ta
                     clause.and?.let { appendMergeClauseCondition("WHERE", it) }
                 }
                 clause.deleteWhere?.let {
-                    append("DELETE WHERE ")
-                    append(it)
+                    withPrefixAndSuffix(prefix = "DELETE WHERE") { append(it) }
                 }
             }
 
