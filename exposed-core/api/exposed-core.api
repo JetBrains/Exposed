@@ -3471,6 +3471,7 @@ public final class org/jetbrains/exposed/v1/core/statements/MergeStatement$Claus
 
 public class org/jetbrains/exposed/v1/core/statements/MergeTableStatement : org/jetbrains/exposed/v1/core/statements/MergeStatement {
 	public fun <init> (Lorg/jetbrains/exposed/v1/core/Table;Lorg/jetbrains/exposed/v1/core/Table;Lorg/jetbrains/exposed/v1/core/Op;)V
+	public fun arguments ()Ljava/lang/Iterable;
 	public fun prepareSQL (Lorg/jetbrains/exposed/v1/core/Transaction;Z)Ljava/lang/String;
 }
 

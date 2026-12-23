@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.toList
+import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.alias
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.IdTable
@@ -11,23 +12,33 @@ import org.jetbrains.exposed.v1.core.dao.id.IntIdTable
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.intParam
+import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.plus
+import org.jetbrains.exposed.v1.core.statements.buildStatement
 import org.jetbrains.exposed.v1.core.stringLiteral
+import org.jetbrains.exposed.v1.core.stringParam
 import org.jetbrains.exposed.v1.core.times
+import org.jetbrains.exposed.v1.core.vendors.OracleDialect
 import org.jetbrains.exposed.v1.exceptions.UnsupportedByDialectException
 import org.jetbrains.exposed.v1.r2dbc.SchemaUtils
 import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.insertAndGetId
 import org.jetbrains.exposed.v1.r2dbc.mergeFrom
 import org.jetbrains.exposed.v1.r2dbc.selectAll
+import org.jetbrains.exposed.v1.r2dbc.statements.toExecutable
 import org.jetbrains.exposed.v1.r2dbc.tests.TestDB
 import org.jetbrains.exposed.v1.r2dbc.tests.TestDB.ORACLE
+import org.jetbrains.exposed.v1.r2dbc.tests.currentDialectTest
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEquals
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.expectException
 import org.junit.jupiter.api.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+
+/** A wrapper used to test columns created with [org.jetbrains.exposed.v1.core.Table.transform]. */
+private data class WrappedKey(val value: String)
 
 class MergeTableTest : MergeBaseTest() {
 
@@ -153,6 +164,36 @@ class MergeTableTest : MergeBaseTest() {
         }
     }
 
+    /* EXPOSED-1123 MERGE clause values and deleteWhere conditions were rendered inline instead of being bound */
+    @Test
+    fun testOracleDeleteOnUpdateBindsParameters() {
+        withMergeTestTablesAndDefaultData(excludeSettings = allDbExcept(listOf(ORACLE))) { dest, source ->
+            val statement = buildStatement {
+                dest.mergeFrom(
+                    source,
+                    on = { defaultOnCondition() },
+                ) {
+                    whenMatchedUpdate(deleteWhere = (dest.key eq stringParam("in-source-and-dest-3"))) {
+                        it[dest.value] = source.value + intParam(25)
+                    }
+                }
+            }
+
+            val sql = statement.prepareSQL(this, prepared = true)
+            val boundValues = statement.arguments().singleOrNull()?.map { it.second }.orEmpty()
+            // Oracle places the deleteWhere condition after the clause values
+            assertEqualLists(boundValues, listOf(25, "in-source-and-dest-3"))
+            assertEquals(boundValues.size, sql.count { it == '?' })
+
+            statement.toExecutable().execute(this)
+
+            assertEquals(26, dest.getByKey("in-source-and-dest-1")[dest.value])
+            assertNotNull(dest.getByKeyOrNull("in-source-and-dest-2"))
+            assertNull(dest.getByKeyOrNull("in-source-and-dest-3"))
+            assertEquals(29, dest.getByKey("in-source-and-dest-4")[dest.value])
+        }
+    }
+
     @Test
     fun testConditionOnInsertAndUpdate() {
         withMergeTestTablesAndDefaultData { dest, source ->
@@ -196,6 +237,131 @@ class MergeTableTest : MergeBaseTest() {
             assertNotNull(dest.getByKeyOrNull("in-source-and-dest-2"))
             assertNull(dest.getByKeyOrNull("in-source-and-dest-3"))
             assertNull(dest.getByKeyOrNull("in-source-and-dest-4"))
+        }
+    }
+
+    /* EXPOSED-1123 MERGE ON and AND conditions and clause value expressions were rendered inline instead of being bound */
+    @Test
+    fun testMergeBindsParametersInOnAndClauseConditions() {
+        withMergeTestTablesAndDefaultData { dest, source ->
+            val statement = buildStatement {
+                dest.mergeFrom(
+                    source,
+                    on = { (Dest.key eq Source.key) and (Source.value greater intParam(3)) }
+                ) {
+                    whenMatchedUpdate(and = (dest.value greater intParam(20))) {
+                        it[dest.value] = source.value + intParam(1)
+                    }
+                    whenNotMatchedInsert(and = (Source.value lessEq intParam(0))) {
+                        it[dest.key] = source.key
+                        it[dest.value] = source.value
+                    }
+                }
+            }
+
+            val sql = statement.prepareSQL(this, prepared = true)
+            val boundValues = statement.arguments().singleOrNull()?.map { it.second }.orEmpty()
+            // Oracle places AND conditions after the clause values, all other dialects before them;
+            // the last value is the client-side default of the "at" column from the insert clause
+            val expectedValues = if (currentDialectTest is OracleDialect) {
+                listOf(3, 1, 20, TEST_DEFAULT_DATE_TIME, 0)
+            } else {
+                listOf(3, 20, 1, 0, TEST_DEFAULT_DATE_TIME)
+            }
+            assertEqualLists(boundValues, expectedValues)
+            assertEquals(boundValues.size, sql.count { it == '?' })
+
+            statement.toExecutable().execute(this)
+
+            assertEquals(5, dest.getByKey("in-source-and-dest-4")[dest.value])
+            assertEquals(10, dest.getByKey("in-source-and-dest-1")[dest.value])
+            assertNull(dest.getByKeyOrNull("only-in-source-4"))
+        }
+    }
+
+    /* EXPOSED-1123 MERGE AND conditions were rendered inline instead of being bound */
+    @Test
+    fun testMergeBindsParametersInDeleteClauseCondition() {
+        withMergeTestTablesAndDefaultData(excludeSettings = TestDB.ALL_ORACLE_LIKE) { dest, source ->
+            val statement = buildStatement {
+                dest.mergeFrom(
+                    source,
+                    on = { defaultOnCondition() },
+                ) {
+                    whenMatchedDelete(and = (dest.value greater intParam(25)))
+                }
+            }
+
+            val sql = statement.prepareSQL(this, prepared = true)
+            val boundValues = statement.arguments().singleOrNull()?.map { it.second }.orEmpty()
+            assertEqualLists(boundValues, listOf(25))
+            assertEquals(boundValues.size, sql.count { it == '?' })
+
+            statement.toExecutable().execute(this)
+
+            assertNotNull(dest.getByKeyOrNull("in-source-and-dest-2"))
+            assertNull(dest.getByKeyOrNull("in-source-and-dest-3"))
+            assertNull(dest.getByKeyOrNull("in-source-and-dest-4"))
+        }
+    }
+
+    /* EXPOSED-1123 values of transformed columns in MERGE conditions were rendered inline without quoting, see EXPOSED-1194 */
+    @Test
+    fun testMergeBindsTransformedColumnValueInOnCondition() {
+        val transformedDest = object : Table("merge_transformed_dest") {
+            val key = varchar("merge_test_key", 128).transform(wrap = ::WrappedKey, unwrap = WrappedKey::value)
+            val value = integer("merge_test_value")
+
+            override val primaryKey = PrimaryKey(key)
+        }
+        val transformedSource = object : Table("merge_transformed_source") {
+            val key = varchar("merge_test_key", 128)
+
+            override val primaryKey = PrimaryKey(key)
+        }
+
+        withTables(excludeSettings = defaultExcludeSettings, transformedDest, transformedSource) {
+            val safeKey = WrappedKey("safe")
+            val maliciousKey = WrappedKey("x' OR '1'='1'")
+            transformedDest.insert {
+                it[key] = safeKey
+                it[value] = 10
+            }
+            transformedDest.insert {
+                it[key] = maliciousKey
+                it[value] = 20
+            }
+            transformedSource.insert {
+                it[transformedSource.key] = maliciousKey.value
+            }
+
+            val statement = buildStatement {
+                transformedDest.mergeFrom(
+                    transformedSource,
+                    on = { transformedDest.key eq maliciousKey }
+                ) {
+                    whenMatchedUpdate {
+                        it[transformedDest.value] = 30
+                    }
+                }
+            }
+
+            val sql = statement.prepareSQL(this, prepared = true)
+            val boundValues = statement.arguments().singleOrNull()?.map { it.second }.orEmpty()
+            assertEqualLists(boundValues, listOf(maliciousKey, 30))
+            assertEquals(boundValues.size, sql.count { it == '?' })
+
+            statement.toExecutable().execute(this)
+
+            // the injected key must match exactly one row instead of every row
+            assertEquals(
+                10,
+                transformedDest.selectAll().where { transformedDest.key eq safeKey }.single()[transformedDest.value]
+            )
+            assertEquals(
+                30,
+                transformedDest.selectAll().where { transformedDest.key eq maliciousKey }.single()[transformedDest.value]
+            )
         }
     }
 

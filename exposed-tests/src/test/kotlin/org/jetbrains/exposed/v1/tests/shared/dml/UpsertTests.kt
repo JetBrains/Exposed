@@ -18,6 +18,7 @@ import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.core.statements.BatchUpsertStatement
 import org.jetbrains.exposed.v1.core.statements.UpdateStatement
 import org.jetbrains.exposed.v1.core.statements.UpsertBuilder
+import org.jetbrains.exposed.v1.core.statements.buildStatement
 import org.jetbrains.exposed.v1.core.statements.insertValue
 import org.jetbrains.exposed.v1.core.stringLiteral
 import org.jetbrains.exposed.v1.core.stringParam
@@ -28,6 +29,7 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
+import org.jetbrains.exposed.v1.jdbc.statements.toExecutable
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.upsert
 import org.jetbrains.exposed.v1.tests.DatabaseTestsBase
@@ -415,6 +417,44 @@ class UpsertTests : DatabaseTestsBase() {
             val updatedWord = tester.selectAll().where { tester.word like "% || %" }.single()
             assertEquals("Word A || 3", updatedWord[tester.word])
             assertEquals(4, updatedWord[tester.count])
+        }
+    }
+
+    /* EXPOSED-1123 MERGE-based upsert rendered onUpdate expressions inline instead of binding their parameters */
+    @Test
+    fun testUpsertBindsOnUpdateExpressionParameter() {
+        val tester = object : Table("tester") {
+            val id = integer("id").uniqueIndex()
+            val word = varchar("name", 64)
+            val count = integer("count").default(1)
+        }
+
+        // MERGE-based upserts are not supported by MySQL-like dialects when conflict keys are specified
+        withTables(excludeSettings = TestDB.ALL_MYSQL_LIKE, tester) {
+            tester.insert {
+                it[id] = 1
+                it[word] = "Word A"
+            }
+
+            val statement = buildStatement {
+                tester.upsert(tester.id, onUpdate = { it[tester.word] = stringParam("Word B") }) {
+                    it[id] = 1
+                    it[word] = "Word A"
+                    it[count] = 9
+                }
+            }
+
+            val sql = statement.prepareSQL(this, prepared = true)
+            val boundValues = statement.arguments().single().map { it.second }
+            assertEqualLists(boundValues, listOf(1, "Word A", 9, "Word B"))
+            assertEquals(boundValues.size, sql.count { it == '?' })
+
+            statement.toExecutable().execute(this)
+
+            val updatedRow = tester.selectAll().single()
+            assertEquals("Word B", updatedRow[tester.word])
+            // only the columns from onUpdate are applied on the matched path
+            assertEquals(1, updatedRow[tester.count])
         }
     }
 

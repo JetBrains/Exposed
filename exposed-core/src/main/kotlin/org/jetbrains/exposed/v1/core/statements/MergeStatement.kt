@@ -1,6 +1,8 @@
 package org.jetbrains.exposed.v1.core.statements
 
 import org.jetbrains.exposed.v1.core.*
+import org.jetbrains.exposed.v1.core.vendors.OracleDialect
+import org.jetbrains.exposed.v1.core.vendors.currentDialect
 
 /**
  * The base implementation of SQL merge command that is used by statements like [MergeSelectStatement], [MergeTableStatement]
@@ -13,15 +15,32 @@ abstract class MergeStatement(val table: Table) : Statement<Int>(
     protected val clauses = mutableListOf<Clause>()
 
     override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> {
-        val result = QueryBuilder(true).run {
-            clauses.flatMap { it.arguments }.forEach { (column, value) ->
-                if (value !is Column<*> && value !is Expression<*>) {
-                    registerArgument(column, value)
-                }
+        val args = mergeArguments()
+        return if (args.isEmpty()) emptyList() else listOf(args)
+    }
+
+    /**
+     * Registers the parameters of [on] followed by the parameters of the clauses,
+     * matching the order in which they are rendered in the final SQL.
+     */
+    internal fun mergeArguments(on: Op<Boolean>? = null): List<Pair<IColumnType<*>, Any?>> = QueryBuilder(true).apply {
+        on?.toQueryBuilder(this)
+        appendClauseArguments()
+    }.args
+
+    private fun QueryBuilder.appendClauseArguments() {
+        val isOracleDialect = currentDialect is OracleDialect
+        clauses.forEach { clause ->
+            // Oracle renders additional conditions after the clause values, all other dialects before them
+            if (!isOracleDialect) clause.and?.toQueryBuilder(this)
+            clause.arguments.forEach { (column, value) ->
+                if (value !is Column<*>) registerArgument(column, value)
             }
-            if (args.isNotEmpty()) listOf(args) else emptyList()
+            if (isOracleDialect) {
+                clause.and?.toQueryBuilder(this)
+                clause.deleteWhere?.toQueryBuilder(this)
+            }
         }
-        return result
     }
 
     /**
@@ -127,6 +146,11 @@ open class MergeTableStatement(
     private val source: Table,
     private val on: Op<Boolean>?
 ) : MergeStatement(dest) {
+    override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> {
+        val args = mergeArguments(on)
+        return if (args.isEmpty()) emptyList() else listOf(args)
+    }
+
     override fun prepareSQL(transaction: Transaction, prepared: Boolean): String {
         return transaction.db.dialect.functionProvider.merge(table, source, transaction, clauses, on)
     }
@@ -150,9 +174,8 @@ open class MergeSelectStatement(
 ) : MergeStatement(dest) {
     override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> {
         val queryArguments = selectQuery.query.arguments().firstOrNull() ?: emptyList()
-        val mergeStatementArguments = super.arguments().firstOrNull() ?: emptyList()
         return listOf(
-            queryArguments + mergeStatementArguments
+            queryArguments + mergeArguments(on)
         )
     }
 
