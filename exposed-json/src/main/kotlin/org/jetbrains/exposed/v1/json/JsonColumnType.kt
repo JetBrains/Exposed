@@ -10,6 +10,7 @@ import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.statements.api.PreparedStatementApi
 import org.jetbrains.exposed.v1.core.statements.api.RowApi
 import org.jetbrains.exposed.v1.core.vendors.H2Dialect
+import org.jetbrains.exposed.v1.core.vendors.MysqlDialect
 import org.jetbrains.exposed.v1.core.vendors.PostgreSQLDialect
 import org.jetbrains.exposed.v1.core.vendors.currentDialect
 import java.sql.Clob
@@ -59,9 +60,10 @@ open class JsonColumnType<T : Any>(
     }
 
     override fun nonNullValueToString(value: T): String {
+        val serialized = notNullValueToDB(value).toString().escapeSingleQuotes()
         return when (currentDialect) {
-            is H2Dialect -> "JSON '${notNullValueToDB(value)}'"
-            else -> "'${notNullValueToDB(value)}'"
+            is H2Dialect -> "JSON '$serialized'"
+            else -> "'$serialized'"
         }
     }
 
@@ -85,6 +87,12 @@ open class JsonColumnType<T : Any>(
 
 /** Reads this large object completely, releasing the reader it was streamed through. */
 private fun Clob.readText(): String = characterStream.use { it.readText() }
+
+// a backslash also escapes a character in a string literal on MySQL and MariaDB, so it must be doubled there too
+private fun String.escapeSingleQuotes(): String = when (currentDialect) {
+    is MysqlDialect -> replace("'", "''").replace("\\", "\\\\")
+    else -> replace("'", "''")
+}
 
 /**
  * Creates a column, with the specified [name], for storing JSON data.
