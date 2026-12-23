@@ -72,6 +72,25 @@ class SelectExpressionTest : DatabaseTestsBase() {
         }
     }
 
+    /* EXPOSED-1125 */
+    @Test
+    fun testCharLiteralTreatsQuoteAndBackslashAsData() {
+        withTables(Users) {
+            Users.insert { it[name] = "secret" }
+
+            // an unescaped ' in a char literal shifts the quotes of a later string literal, letting its value run as SQL (EXPOSED-1178)
+            val payload = "', (SELECT name FROM tl_users) -- "
+            val apostrophe = literal('\'')
+            val injected = literal(payload)
+            val row = select(apostrophe, injected).single()
+
+            assertEquals('\'', row[apostrophe])
+            assertEquals(payload, row[injected])
+            // on MySQL and MariaDB a backslash also escapes a quote in a string literal, so it must be doubled too
+            assertEquals('\\', selectValue(literal('\\')))
+        }
+    }
+
     @Test
     fun testTablelessSelectSequenceValue() {
         val sequence = Sequence("tl_seq")
