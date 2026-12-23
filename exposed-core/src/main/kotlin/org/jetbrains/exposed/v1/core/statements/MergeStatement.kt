@@ -14,21 +14,19 @@ abstract class MergeStatement(val table: Table) : Statement<Int>(
 ) {
     protected val clauses = mutableListOf<Clause>()
 
-    /**
-     * The ON condition of the merge command, set by concrete statements.
-     * Its parameters are registered in [arguments] before the clause parameters, matching the order
-     * in which the condition is rendered before the clauses in the final SQL.
-     */
-    internal var onCondition: Op<Boolean>? = null
-
     override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> {
-        val result = QueryBuilder(true).run {
-            onCondition?.toQueryBuilder(this)
-            appendClauseArguments()
-            if (args.isNotEmpty()) listOf(args) else emptyList()
-        }
-        return result
+        val args = mergeArguments()
+        return if (args.isEmpty()) emptyList() else listOf(args)
     }
+
+    /**
+     * Registers the parameters of [on] followed by the parameters of the clauses,
+     * matching the order in which they are rendered in the final SQL.
+     */
+    internal fun mergeArguments(on: Op<Boolean>? = null): List<Pair<IColumnType<*>, Any?>> = QueryBuilder(true).apply {
+        on?.toQueryBuilder(this)
+        appendClauseArguments()
+    }.args
 
     private fun QueryBuilder.appendClauseArguments() {
         val isOracleDialect = currentDialect is OracleDialect
@@ -148,8 +146,9 @@ open class MergeTableStatement(
     private val source: Table,
     private val on: Op<Boolean>?
 ) : MergeStatement(dest) {
-    init {
-        onCondition = on
+    override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> {
+        val args = mergeArguments(on)
+        return if (args.isEmpty()) emptyList() else listOf(args)
     }
 
     override fun prepareSQL(transaction: Transaction, prepared: Boolean): String {
@@ -173,15 +172,10 @@ open class MergeSelectStatement(
     private val selectQuery: QueryAlias,
     val on: Op<Boolean>
 ) : MergeStatement(dest) {
-    init {
-        onCondition = on
-    }
-
     override fun arguments(): Iterable<Iterable<Pair<IColumnType<*>, Any?>>> {
         val queryArguments = selectQuery.query.arguments().firstOrNull() ?: emptyList()
-        val mergeStatementArguments = super.arguments().firstOrNull() ?: emptyList()
         return listOf(
-            queryArguments + mergeStatementArguments
+            queryArguments + mergeArguments(on)
         )
     }
 
