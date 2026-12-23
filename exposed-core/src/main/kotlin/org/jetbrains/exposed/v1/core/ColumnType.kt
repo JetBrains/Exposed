@@ -846,7 +846,7 @@ class CharacterColumnType : ColumnType<Char>() {
 
     override fun notNullValueToDB(value: Char): Any = value.toString()
 
-    override fun nonNullValueToString(value: Char): String = "'$value'"
+    override fun nonNullValueToString(value: Char): String = "'${value.toString().escapeSingleQuotes()}'"
 }
 
 /**
