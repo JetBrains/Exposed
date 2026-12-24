@@ -330,6 +330,19 @@ class CreateMissingTablesAndColumnsTests : DatabaseTestsBase() {
         }
     }
 
+    @Test
+    fun testCharColumnsWithDefaultValuesShouldNotTriggerChange() {
+        val tester = object : Table("char_default_test") {
+            val singleChar = char("single_char_column").default('a')
+            val fixedLength = char("fixed_length_column", 5).default("ab")
+        }
+
+        withTables(tester) {
+            val actual = SchemaUtils.statementsRequiredToActualizeScheme(tester)
+            assertEqualLists(emptyList(), actual)
+        }
+    }
+
     private class StringFieldTable(name: String, isTextColumn: Boolean, default: String) : IntIdTable(name) {
         // nullable column is here as Oracle treat '' as NULL
         val column: Column<String?> = if (isTextColumn) {
