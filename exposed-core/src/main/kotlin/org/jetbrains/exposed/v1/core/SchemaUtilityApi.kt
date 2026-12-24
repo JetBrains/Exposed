@@ -480,6 +480,7 @@ abstract class SchemaUtilityApi {
                         this is PostgreSQLDialect -> when (column.columnType) {
                             is VarCharColumnType -> "'$value'::character varying"
                             is TextColumnType -> "'$value'::text"
+                            is CharColumnType -> "'$value'::bpchar"
                             else -> dataTypeProvider.processForDefaultValue(exp)
                         }
                         this is OracleDialect || h2Mode == H2Dialect.H2CompatibilityMode.Oracle -> when (column.columnType) {
@@ -488,6 +489,10 @@ abstract class SchemaUtilityApi {
                             else -> value
                         }
                         else -> value
+                    }
+                    is Char -> when (this) {
+                        is PostgreSQLDialect -> "'$value'::bpchar"
+                        else -> value.toString()
                     }
                     is Enum<*> -> when (exp.columnType) {
                         is EnumerationNameColumnType<*> -> when (this) {
