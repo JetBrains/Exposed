@@ -9,6 +9,7 @@ import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.autoIncColumnType
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.core.statements.StatementContext
 import org.jetbrains.exposed.v1.core.statements.StatementType
 import org.jetbrains.exposed.v1.core.statements.buildStatement
 import org.jetbrains.exposed.v1.core.upperCase
@@ -19,6 +20,8 @@ import org.jetbrains.exposed.v1.r2dbc.insert
 import org.jetbrains.exposed.v1.r2dbc.select
 import org.jetbrains.exposed.v1.r2dbc.selectAll
 import org.jetbrains.exposed.v1.r2dbc.sql.tests.shared.dml.withCitiesAndUsers
+import org.jetbrains.exposed.v1.r2dbc.statements.SuspendStatementInterceptor
+import org.jetbrains.exposed.v1.r2dbc.statements.api.R2dbcPreparedStatementApi
 import org.jetbrains.exposed.v1.r2dbc.statements.api.R2dbcResult
 import org.jetbrains.exposed.v1.r2dbc.statements.api.origin
 import org.jetbrains.exposed.v1.r2dbc.statements.toExecutable
@@ -28,9 +31,12 @@ import org.jetbrains.exposed.v1.r2dbc.tests.getInt
 import org.jetbrains.exposed.v1.r2dbc.tests.getString
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEqualLists
 import org.jetbrains.exposed.v1.r2dbc.tests.shared.assertEquals
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
+import java.lang.ref.WeakReference
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TransactionExecTests : R2dbcDatabaseTestsBase() {
     object ExecTable : Table("exec_table") {
@@ -232,6 +238,57 @@ class TransactionExecTests : R2dbcDatabaseTestsBase() {
                     .sumOf { num -> num ?: 0 }
             }
             assertEquals(expectedSum, result2)
+        }
+    }
+
+    @Test
+    fun testExecutedStatementsAreNotRetainedByTransaction() {
+        withTables(ExecTable) {
+            // before the fix, statements were only dropped before each execution on databases without multiple result set
+            // support (e.g. H2, Oracle), so the check below would pass there even if the transaction kept every statement
+            Assumptions.assumeTrue(db.supportsMultipleResultSets, "Statements never accumulated without multiple result set support")
+
+            // GC is not guaranteed to run (e.g. -XX:+DisableExplicitGC), so a control object is used to tell
+            // "GC did not collect" apart from "statements are still strongly reachable". It is allocated first, so that it
+            // is at least as old as the statements, and held strongly until they are unreachable, so that clearing it proves
+            // a collection ran after that point. An array holds it, as a local could linger in the coroutine's spilled state.
+            val controlHolder = arrayOf<Any?>(Any())
+            val control = WeakReference(controlHolder[0])
+            val executed = mutableListOf<WeakReference<R2dbcPreparedStatementApi>>()
+            val interceptor = object : SuspendStatementInterceptor {
+                override suspend fun afterExecution(
+                    transaction: R2dbcTransaction,
+                    contexts: List<StatementContext>,
+                    executedStatement: R2dbcPreparedStatementApi
+                ) {
+                    executed.add(WeakReference(executedStatement))
+                }
+            }
+            registerInterceptor(interceptor)
+
+            repeat(5) { i ->
+                ExecTable.batchInsert((1..10).toList(), shouldReturnGeneratedValues = false) { amount ->
+                    this[ExecTable.id] = i * 10 + amount
+                    this[ExecTable.amount] = amount
+                }
+            }
+            assertEquals(5, executed.size)
+            unregisterInterceptor(interceptor)
+            // some drivers (e.g. r2dbc-postgresql) keep a reference to their latest exchange until the next one starts
+            exec("SELECT 1")
+            assertEquals(50L, ExecTable.selectAll().count())
+
+            controlHolder[0] = null
+            fun allCollected() = control.get() == null && executed.all { it.get() == null }
+            var attempts = 0
+            while (!allCollected() && attempts++ < 10) {
+                System.gc()
+                Thread.sleep(50)
+            }
+            Assumptions.assumeTrue(control.get() == null, "Garbage collection did not run, so statement retention cannot be checked")
+
+            // the transaction is still open, so any statement it kept would still be strongly reachable
+            assertTrue(executed.all { it.get() == null }, "Executed statements were retained by the open transaction")
         }
     }
 }
