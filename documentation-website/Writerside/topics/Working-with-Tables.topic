@@ -663,4 +663,44 @@
             This will generate the SQL necessary to create the table based on your definition.
         </p>
     </chapter>
+    <chapter title="Defining SQL views" id="defining-sql-views">
+        <p>
+            To define a view, pass a table that describes its output and a query to <code>SqlView</code>.
+            Declare the output columns in the same order as the expressions in the query.
+            You can give them different names from the source columns.
+        </p>
+        <code-block lang="kotlin">
+            object Books : Table("books") {
+                val title = varchar("title", 100)
+                val available = bool("available")
+            }
+
+            object AvailableBooks : Table("available_books") {
+                val name = varchar("name", 100)
+            }
+        </code-block>
+        <p>
+            Once the source table exists, execute the generated DDL in a transaction.
+            Query parameters become literals in the stored definition.
+            Use <code>view.table</code> to read the results.
+        </p>
+        <code-block lang="kotlin">
+            transaction {
+                val query = Books.select(Books.title).where { Books.available eq true }
+                val view = SqlView(AvailableBooks, query)
+                exec(view.ddl.single())
+                try {
+                    view.table.selectAll().forEach { println(it[AvailableBooks.name]) }
+                } finally {
+                    exec(view.dropStatement().single())
+                }
+            }
+        </code-block>
+        <p>
+            Keep the view mapping out of <code>SchemaUtils.create()</code>, which creates physical tables.
+            The database determines whether writes to the view are allowed.
+            To recreate a view, <code>modifyStatement()</code> returns a drop statement followed by a create statement.
+            Dropping a view can affect its permissions and dependencies.
+        </p>
+    </chapter>
 </topic>
