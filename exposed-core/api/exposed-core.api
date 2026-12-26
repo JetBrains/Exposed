@@ -2319,6 +2319,15 @@ public abstract interface class org/jetbrains/exposed/v1/core/SqlLogger {
 	public abstract fun log (Lorg/jetbrains/exposed/v1/core/statements/StatementContext;Lorg/jetbrains/exposed/v1/core/Transaction;)V
 }
 
+public final class org/jetbrains/exposed/v1/core/SqlView : org/jetbrains/exposed/v1/core/DdlAware {
+	public fun <init> (Lorg/jetbrains/exposed/v1/core/Table;Lorg/jetbrains/exposed/v1/core/AbstractQuery;)V
+	public fun createStatement ()Ljava/util/List;
+	public fun dropStatement ()Ljava/util/List;
+	public fun getDdl ()Ljava/util/List;
+	public final fun getTable ()Lorg/jetbrains/exposed/v1/core/Table;
+	public fun modifyStatement ()Ljava/util/List;
+}
+
 public final class org/jetbrains/exposed/v1/core/StdDevPop : org/jetbrains/exposed/v1/core/Function, org/jetbrains/exposed/v1/core/WindowFunction {
 	public fun <init> (Lorg/jetbrains/exposed/v1/core/Expression;I)V
 	public final fun getExpression ()Lorg/jetbrains/exposed/v1/core/Expression;
